@@ -1,0 +1,50 @@
+[
+  {
+    "Mode": "idle",
+    "Seconds": 15.1,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 0.0,
+    "CpuTotalPct": 0.0,
+    "WorkingSetMiB": 42.35,
+    "PrivateMiB": 51.23,
+    "PeakSampleMiB": 42.36,
+    "Exit": 0,
+    "Report": "mode=idle elapsed=20.16 monitors=2 widgets=0 attempts=0 presents=0 manager=0 glass=Off glass_frames=0 RAM_sample=false GPU_counter=false temp_sensor=false audio=false status="
+  },
+  {
+    "Mode": "active",
+    "Seconds": 15.1,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 3.926,
+    "CpuTotalPct": 0.327,
+    "WorkingSetMiB": 76.3,
+    "PrivateMiB": 77.34,
+    "PeakSampleMiB": 76.59,
+    "Exit": 0,
+    "Report": "mode=active elapsed=20.05 monitors=2 widgets=10 attempts=498 presents=435 manager=0 glass=Off glass_frames=0 RAM_sample=true GPU_counter=true temp_sensor=true audio=true status="
+  },
+  {
+    "Mode": "multi",
+    "Seconds": 15.1,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 2.171,
+    "CpuTotalPct": 0.181,
+    "WorkingSetMiB": 76.9,
+    "PrivateMiB": 77.85,
+    "PeakSampleMiB": 77.14,
+    "Exit": 0,
+    "Report": "mode=multi elapsed=20.06 monitors=2 widgets=10 attempts=496 presents=445 manager=0 glass=Off glass_frames=0 RAM_sample=true GPU_counter=true temp_sensor=true audio=true status="
+  },
+  {
+    "Mode": "ui",
+    "Seconds": 15.1,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 6.115,
+    "CpuTotalPct": 0.51,
+    "WorkingSetMiB": 84.86,
+    "PrivateMiB": 92.15,
+    "PeakSampleMiB": 85.94,
+    "Exit": 0,
+    "Report": "mode=ui elapsed=20.02 monitors=2 widgets=10 attempts=502 presents=451 manager=66 glass=Starting glass_frames=0 RAM_sample=true GPU_counter=true temp_sensor=true audio=true status="
+  }
+]
