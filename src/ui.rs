@@ -498,18 +498,12 @@ impl Ui {
                     (style.opacity - 0.1) / 0.9,
                     &format!("{:.0}%", style.opacity * 100.),
                 );
-                let bw = if s.liquid {
-                    (width - 12.) / 3.
-                } else {
-                    (width - 6.) / 2.
-                };
+                let bw = (width - 6.) / 2.;
                 for (n, (t, key, on)) in [
-                    ("Glass", "glass", style.glass),
                     ("Lock", "lock", style.locked),
                     ("Click-through", "pass", style.pass),
                 ]
                 .into_iter()
-                .filter(|(_, key, _)| s.liquid || *key != "glass")
                 .enumerate()
                 {
                     self.button(

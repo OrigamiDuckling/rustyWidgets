@@ -17,6 +17,19 @@ use windows::{
     core::*,
 };
 pub const TRAY: u32 = WM_APP + 10;
+pub const POINTER_LEAVE: u32 = 0x02A3; // WM_MOUSELEAVE
+pub fn track_leave(h: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    // USER32 copies this request synchronously for our window.
+    unsafe {
+        let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: h,
+            dwHoverTime: 0,
+        });
+    }
+}
 pub type Event = (HWND, u32, usize, isize);
 thread_local! {static EVENTS:RefCell<VecDeque<Event>>=RefCell::default();}
 fn manager_scale(width: f32, height: f32, dpi: f32) -> f32 {
@@ -149,8 +162,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 return LRESULT(HTTRANSPARENT as isize);
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE
-            | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_CLOSE | WM_DROPFILES | WM_SIZE
-            | WM_EXITSIZEMOVE | WM_CAPTURECHANGED | TRAY | WM_APP => {
+            | POINTER_LEAVE | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_CLOSE | WM_DROPFILES
+            | WM_SIZE | WM_EXITSIZEMOVE | WM_CAPTURECHANGED | TRAY | WM_APP => {
                 EVENTS.with_borrow_mut(|q| {
                     if msg == WM_MOUSEMOVE && q.back().is_some_and(|p| p.1 == msg && p.0 == h) {
                         q.pop_back();
@@ -380,6 +393,7 @@ pub struct Window {
     pub surf: Option<Surface>,
     pub scale: f32,
     pub glass: bool,
+    pub layered: bool,
     pub last_radius: f32,
     pub outline: Option<u8>,
 }
@@ -403,6 +417,9 @@ pub fn desktop() -> [i32; 2] {
 }
 impl Window {
     pub fn create(manager: bool, p: [i32; 2]) -> Result<Self> {
+        Self::create_surface(manager, p, false)
+    }
+    pub fn create_surface(manager: bool, p: [i32; 2], layered: bool) -> Result<Self> {
         unsafe {
             let (x, y, w, h) = if manager {
                 let area = workspace(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY))?;
@@ -420,12 +437,15 @@ impl Window {
                 (p[0], p[1], 32, 32)
             };
             let hw = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP
-                    | if manager {
-                        WS_EX_APPWINDOW | WS_EX_ACCEPTFILES
-                    } else {
-                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-                    },
+                (if layered {
+                    WS_EX_LAYERED
+                } else {
+                    WS_EX_NOREDIRECTIONBITMAP
+                }) | if manager {
+                    WS_EX_APPWINDOW | WS_EX_ACCEPTFILES
+                } else {
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                },
                 w!("RustyWidgetsSurface"),
                 if manager {
                     w!("rustyWidgets")
@@ -481,6 +501,7 @@ impl Window {
                 surf: None,
                 scale: if manager { scale } else { factor },
                 glass: false,
+                layered,
                 last_radius: 0.,
                 outline: None,
             })
@@ -607,7 +628,7 @@ impl Window {
         }
         self.glass = glass;
     }
-    pub fn style(&mut self, s: &Style, liquid: bool) {
+    pub fn style(&mut self, s: &Style) {
         unsafe {
             let old = GetWindowLongPtrW(self.h, GWL_EXSTYLE);
             let flag = WS_EX_TRANSPARENT.0 as isize;
@@ -625,7 +646,6 @@ impl Window {
                 0,
                 SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
             );
-            self.effect(s.glass && liquid, true, crate::ui::WINDOW_RADIUS, s.opacity);
         }
     }
     pub fn fit(&mut self, g: &Graphics, size: [f32; 2], zoom: f32, manager: bool) -> Result<()> {
@@ -667,7 +687,7 @@ impl Window {
             };
             if self.surf.as_ref().is_none_or(|s| s.wh != wh) {
                 self.surf = None;
-                self.surf = Some(g.surface(self.h, wh)?);
+                self.surf = Some(g.surface(self.h, wh, self.layered)?);
             }
         }
         Ok(())
@@ -794,6 +814,7 @@ fn monitor_limits() {
 
 #[test]
 fn oversized_widget_stays_inside_monitor() -> Result<()> {
+    init()?;
     let g = Graphics::new()?;
     let mut win = Window::create(false, [0, 0])?;
     win.fit(&g, [99999., 1000.], 3., false)?;

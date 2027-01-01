@@ -1,0 +1,38 @@
+[
+  {
+    "Mode": "idle",
+    "Seconds": 5.0,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 0.0,
+    "CpuTotalPct": 0.0,
+    "WorkingSetMiB": 12.29,
+    "PrivateMiB": 2.41,
+    "PeakSampleMiB": 12.29,
+    "Exit": 0,
+    "Report": "mode=idle elapsed=10.02 monitors=2 widgets=0 attempts=0 presents=0 manager=0 glass=Off glass_frames=0 RAM_sample=false GPU_counter=false temp_sensor=false audio=false status="
+  },
+  {
+    "Mode": "active",
+    "Seconds": 5.0,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 0.931,
+    "CpuTotalPct": 0.078,
+    "WorkingSetMiB": 30.09,
+    "PrivateMiB": 20.47,
+    "PeakSampleMiB": 30.16,
+    "Exit": 0,
+    "Report": "mode=active elapsed=10.01 monitors=2 widgets=2 attempts=18 presents=8 manager=0 glass=Off glass_frames=0 RAM_sample=true GPU_counter=false temp_sensor=false audio=false status=Desktop order failed (Zugriff verweigert (0x80070005))"
+  },
+  {
+    "Mode": "ui",
+    "Seconds": 5.0,
+    "LogicalProcessors": 12,
+    "CpuOneCorePct": 2.786,
+    "CpuTotalPct": 0.232,
+    "WorkingSetMiB": 70.44,
+    "PrivateMiB": 89.97,
+    "PeakSampleMiB": 70.69,
+    "Exit": 0,
+    "Report": "mode=ui elapsed=10.02 monitors=2 widgets=2 attempts=18 presents=9 manager=10 glass=Starting glass_frames=0 RAM_sample=true GPU_counter=false temp_sensor=false audio=false status=Desktop order failed (Zugriff verweigert (0x80070005))"
+  }
+]

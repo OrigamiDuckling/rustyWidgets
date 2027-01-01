@@ -20,8 +20,10 @@ pub enum Ink {
     EndClip,
     Box(f32),
     Oval,
+    OvalOutline(f32),
     Text(String, String, f32, u8, crate::graphics::Fonts),
     PlayerImage(PathBuf, f32),
+    Filtered(PathBuf, Option<PathBuf>),
     Picture(PathBuf, [f32; 4]),
     Line(Vec<[f32; 2]>, f32),
 }
@@ -32,13 +34,13 @@ pub struct Scene {
     pub size: [f32; 2],
     pub ops: Vec<Draw>,
     pub actions: Vec<(Rect, String)>,
+    pub hover: Vec<(Rect, String, String)>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Style {
     pub zoom: f32,
     pub opacity: f32,
-    pub glass: bool,
     pub locked: bool,
     pub pass: bool,
     pub rate: u64,
@@ -49,7 +51,6 @@ impl Default for Style {
         Self {
             zoom: 1.,
             opacity: 1.,
-            glass: false,
             locked: false,
             pass: false,
             rate: 0,
@@ -145,6 +146,8 @@ impl Value {
 }
 pub struct Skin {
     conditions: HashMap<String, bool>,
+    geometry: HashMap<String, Rect>,
+    text_bounds: HashMap<(String, String, u32, bool, bool), [f32; 2]>,
     fonts: crate::graphics::Fonts,
     pub item: Item,
     pub double_click_file: Option<PathBuf>,
@@ -227,7 +230,11 @@ impl Skin {
                     if (k.ends_with("action")
                         && !matches!(
                             k.as_str(),
-                            "leftmouseupaction" | "iftrueaction" | "iffalseaction"
+                            "leftmouseupaction"
+                                | "mouseoveraction"
+                                | "mouseleaveaction"
+                                | "iftrueaction"
+                                | "iffalseaction"
                         ))
                         || matches!(
                             k.as_str(),
@@ -235,7 +242,6 @@ impl Skin {
                                 | "container"
                                 | "inlinesetting"
                                 | "regexp"
-                                | "imagetint"
                                 | "angle"
                                 | "rotateright"
                                 | "fontfile"
@@ -248,6 +254,23 @@ impl Skin {
         }
         notes.sort();
         notes.dedup();
+        if ini
+            .section("metadata")
+            .s("name")
+            .eq_ignore_ascii_case("Frost")
+            && ["BandMeters.inc", "BandMeasures.inc"].iter().any(|file| {
+                item.root
+                    .join("@Resources")
+                    .join(file)
+                    .metadata()
+                    .is_ok_and(|m| m.len() == 0)
+            })
+        {
+            notes.insert(
+                0,
+                "Frost has empty band files. Its Lua generator is unsupported.".into(),
+            );
+        }
         let mut fontfiles = vec![];
         for dir in [
             item.root.join("@Resources\\Fonts"),
@@ -288,6 +311,8 @@ impl Skin {
         Ok(Self {
             player,
             conditions: Default::default(),
+            geometry: Default::default(),
+            text_bounds: Default::default(),
             fonts,
             double_click_file,
             item,
@@ -313,18 +338,40 @@ impl Skin {
         if !s.contains('[') {
             return s;
         }
-        let vals = self
-            .values
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    v.sub
-                        .apply(v.text.clone().unwrap_or_else(|| v.n.to_string())),
-                )
-            })
-            .collect();
-        expand(&s, &vals, '[', ']')
+        // Resolve just the referenced measures, without rebuilding a map per option.
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s.as_str();
+        while let Some((before, after)) = rest.split_once('[') {
+            out.push_str(before);
+            let Some((key, tail)) = after.split_once(']') else {
+                out.push('[');
+                rest = after;
+                break;
+            };
+            let lookup = key.to_lowercase();
+            if let Some((meter, axis)) = lookup.rsplit_once(':')
+                && let Some(rect) = self.geometry.get(meter)
+                && let Some(index) = ["x", "y", "w", "h"].iter().position(|a| *a == axis)
+            {
+                out.push_str(&rect[index].to_string());
+            } else if let Some(value) = self.values.get(&lookup) {
+                out.push_str(
+                    &value
+                        .sub
+                        .apply(value.text.clone().unwrap_or_else(|| value.n.to_string())),
+                );
+            } else {
+                out.push('[');
+                out.push_str(key);
+                out.push(']');
+            }
+            if out.len() > 16384 {
+                return "[expansion limit]".into();
+            }
+            rest = tail;
+        }
+        out.push_str(rest);
+        out
     }
     fn measure(
         &mut self,
@@ -424,17 +471,52 @@ impl Skin {
                 1.,
             ),
             "nowplaying" | "webnowplaying" => {
-                text = Some(match m.s("playertype").to_lowercase().as_str() {
-                    "artist" => d.artist.clone(),
-                    "title" | "" => d.track.clone(),
-                    "cover" => d
-                        .art
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
-                    _ => bail!("PlayerType {}", m.s("playertype")),
-                });
-                (0., 1.)
+                let typ = m.s("playertype").to_ascii_lowercase();
+                match typ.as_str() {
+                    "state" => (
+                        if d.playing {
+                            1.
+                        } else if d.track.is_empty() || d.track == "No media session" {
+                            0.
+                        } else {
+                            2.
+                        },
+                        2.,
+                    ),
+                    "progress" => (
+                        if d.duration > 0. {
+                            100. * (d.position / d.duration).clamp(0., 1.)
+                        } else {
+                            0.
+                        },
+                        100.,
+                    ),
+                    "duration" | "position" => {
+                        let time = if typ == "duration" {
+                            d.duration
+                        } else {
+                            d.position
+                        };
+                        text = Some(crate::player::clock(time));
+                        (time.floor(), d.duration.max(1.))
+                    }
+                    "shuffle" => (u8::from(d.shuffled) as f64, 1.),
+                    "repeat" => (d.repeat as f64, 2.),
+                    _ => {
+                        text = Some(match typ.as_str() {
+                            "artist" => d.artist.clone(),
+                            "title" | "" if d.track == "No media session" => String::new(),
+                            "title" | "" => d.track.clone(),
+                            "cover" => d
+                                .art
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| m.s("defaultpath").to_owned()),
+                            _ => bail!("PlayerType {typ}"),
+                        });
+                        (0., 1.)
+                    }
+                }
             }
             "time" => {
                 let fmt = if m.s("format").is_empty() {
@@ -615,6 +697,28 @@ impl Skin {
                 "!setvariable" if args.len() > 2 => {
                     self.ini.vars.insert(id, args[2].clone());
                 }
+                "!hidemetergroup" | "!showmetergroup" | "!togglemetergroup" => {
+                    for (_, m) in &mut self.ini.sections {
+                        if m.contains_key("meter")
+                            && m.s("group")
+                                .split('|')
+                                .any(|g| g.trim().eq_ignore_ascii_case(&id))
+                        {
+                            let hide = cmd == "!hidemetergroup"
+                                || cmd == "!togglemetergroup" && !m.yes("hidden");
+                            m.insert("hidden".into(), u8::from(hide).to_string());
+                        }
+                    }
+                }
+                "!pluginbang" => {
+                    if let Some(action) = id.split_whitespace().last().filter(|v| {
+                        matches!(*v, "playpause" | "previous" | "next" | "repeat" | "shuffle")
+                    }) {
+                        result = Some(action.into())
+                    } else {
+                        self.note("Unsupported PluginBang".into())
+                    }
+                }
                 "!hidemeter" | "!showmeter" | "!togglemeter" | "!setoption" => {
                     if let Some((_, m)) = self.ini.sections.iter_mut().find(|(k, _)| *k == id) {
                         if cmd == "!setoption" && args.len() >= 4 {
@@ -672,7 +776,12 @@ impl Skin {
             }
             m.extend(original.clone());
             for v in m.values_mut() {
-                *v = self.resolved(v)
+                if v.contains('#') || v.contains('[') {
+                    if v.contains("#CURRENTSECTION#") {
+                        *v = v.replace("#CURRENTSECTION#", &name);
+                    }
+                    *v = self.resolved(v);
+                }
             }
             if m.contains_key("measure") {
                 let div = m.n("updatedivider", 1.) as i64;
@@ -699,7 +808,15 @@ impl Skin {
                     }
                 };
                 self.values.insert(name.clone(), val);
-                if let Some(expr) = m.get("ifcondition") {
+                for idx in 1..=32 {
+                    let suffix = if idx == 1 {
+                        String::new()
+                    } else {
+                        idx.to_string()
+                    };
+                    let Some(expr) = m.get(&format!("ifcondition{suffix}")) else {
+                        break;
+                    };
                     let expr = self.resolved(expr);
                     if let Some(n) = crate::formula::eval(&expr, |k| {
                         if k == "counter" {
@@ -709,10 +826,13 @@ impl Skin {
                         }
                     }) {
                         let yes = n != 0.;
-                        if self.conditions.insert(name.clone(), yes) != Some(yes)
+                        if self.conditions.insert(format!("{name}:{idx}"), yes) != Some(yes)
                             || m.yes("ifconditionmode")
                         {
-                            let cmd = m.s(if yes { "iftrueaction" } else { "iffalseaction" });
+                            let cmd = m.s(&format!(
+                                "{}{suffix}",
+                                if yes { "iftrueaction" } else { "iffalseaction" }
+                            ));
                             if !cmd.is_empty() && self.bang(cmd).is_some() {
                                 self.note("Only local meter actions in IfCondition".into())
                             }
@@ -723,9 +843,7 @@ impl Skin {
                 }
                 continue;
             }
-            if m.yes("hidden") {
-                continue;
-            }
+
             let typ = m.s("meter").to_lowercase();
             let val = self
                 .values
@@ -740,17 +858,19 @@ impl Skin {
             if label.is_empty() && m.contains_key("measurename") {
                 label = "%1".into()
             }
-            for j in (1..=16).rev() {
-                let key = if j == 1 {
-                    "measurename".into()
-                } else {
-                    format!("measurename{j}")
-                };
-                if let Some(v) = self.values.get(&m.s(&key).to_lowercase()) {
-                    label = label.replace(&format!("%{j}"), &v.format(&m));
-                    if label.len() > 16384 {
-                        label = "Text limit".into();
-                        break;
+            if label.contains('%') {
+                for j in (1..=16).rev() {
+                    let key = if j == 1 {
+                        "measurename".into()
+                    } else {
+                        format!("measurename{j}")
+                    };
+                    if let Some(v) = self.values.get(&m.s(&key).to_lowercase()) {
+                        label = label.replace(&format!("%{j}"), &v.format(&m));
+                        if label.len() > 16384 {
+                            label = "Text limit".into();
+                            break;
+                        }
                     }
                 }
             }
@@ -760,6 +880,7 @@ impl Skin {
                 _ => label,
             };
             let mut image = None;
+            let mut mask = None;
             let mut auto = [
                 size * (label.chars().count() as f32 * 0.58 + 1.),
                 size * 1.35,
@@ -770,47 +891,70 @@ impl Skin {
                 } else {
                     m.s("fontface")
                 };
-                if let Some(bounds) = crate::graphics::measure_text(
-                    &label,
-                    face,
-                    size,
-                    m.s("stringstyle").to_lowercase().contains("bold"),
-                    &self.fonts,
-                    gdi,
-                ) {
+                let bold = m.s("stringstyle").to_lowercase().contains("bold")
+                    || m.n("fontweight", 400.) >= 700.;
+                let key = (label.clone(), face.to_owned(), size.to_bits(), bold, gdi);
+                if let Some(bounds) = self.text_bounds.get(&key) {
+                    auto = *bounds;
+                } else if let Some(bounds) =
+                    crate::graphics::measure_text(&label, face, size, bold, &self.fonts, gdi)
+                {
                     auto = bounds;
+                    if label.len() < 256 && face.len() < 128 {
+                        if self.text_bounds.len() >= 64 {
+                            self.text_bounds.clear();
+                        }
+                        self.text_bounds.insert(key, bounds);
+                    }
                 }
             }
             if typ == "image" {
-                let file = if !style.image.is_empty() && name != "bounds" {
-                    style.image.as_str()
+                let file = if !style.image.is_empty() {
+                    &style.image
+                } else if m.s("imagename").is_empty() {
+                    &label
                 } else {
                     m.s("imagename")
                 };
-                if file.is_empty() && m.contains_key("measurename") {
-                    image = d.art.clone()
-                } else if !file.is_empty() {
-                    match if !style.image.is_empty() {
-                        Ok(PathBuf::from(file))
+                if !file.is_empty() {
+                    let candidate = PathBuf::from(file);
+                    if !style.image.is_empty() || d.art.as_ref() == Some(&candidate) {
+                        image = Some(candidate)
                     } else {
-                        self.item.asset(file)
-                    } {
-                        Ok(p) => {
-                            auto = crate::graphics::dimensions(&p).unwrap_or([32., 32.]);
-                            image = Some(p)
+                        match self.item.asset(file) {
+                            Ok(p) => image = Some(p),
+                            Err(e) => self.note(e.to_string()),
                         }
+                    }
+                }
+                if !m.s("maskimagename").is_empty() {
+                    match self.item.asset(m.s("maskimagename")) {
+                        Ok(p) => mask = Some(p),
                         Err(e) => self.note(e.to_string()),
                     }
+                }
+                if let Some(p) = mask.as_ref().or(image.as_ref()) {
+                    auto = crate::graphics::dimensions(p).unwrap_or([32., 32.]);
+                } else if !m.s("maskimagename").is_empty() {
+                    auto = [1., 1.];
                 }
             }
             let mut w = (m.n("w", auto[0] as f64) as f32).clamp(0., 8192.);
             let mut h = (m.n("h", auto[1] as f64) as f32).clamp(0., 8192.);
-            if image.is_some() {
+            if image.is_some() || !m.s("maskimagename").is_empty() {
                 if !m.contains_key("h") {
                     h = w * auto[1] / auto[0].max(1.)
                 }
                 if !m.contains_key("w") {
                     w = h * auto[0] / auto[1].max(1.)
+                }
+            }
+            if typ == "string" && m.yes("clipstring") {
+                if m.contains_key("clipstringw") {
+                    w = w.min(m.n("clipstringw", w as f64).max(0.) as f32);
+                }
+                if m.contains_key("clipstringh") {
+                    h = h.min(m.n("clipstringh", h as f64).max(0.) as f32);
                 }
             }
             let pos = |s: &str, i: usize| {
@@ -827,7 +971,10 @@ impl Skin {
             let mut y = pos(m.s("y"), 1);
             // r and R are relative to the preceding meter's unaligned anchor.
             prev = [x, y, w, h];
-            let align = m.s("stringalign").to_lowercase();
+            let align = m
+                .s("stringalign")
+                .to_lowercase()
+                .replace("centre", "center");
             let mut flags = 0;
             if align.starts_with("center") {
                 x -= w / 2.;
@@ -842,6 +989,17 @@ impl Skin {
                 y -= h / 2.
             }
             let r = [x, y, w, h];
+            self.geometry.insert(name.clone(), r);
+            if m.yes("hidden") {
+                continue;
+            }
+            if !m.s("mouseoveraction").is_empty() || !m.s("mouseleaveaction").is_empty() {
+                scene.hover.push((
+                    r,
+                    m.s("mouseoveraction").into(),
+                    m.s("mouseleaveaction").into(),
+                ));
+            }
             if !m.s("leftmouseupaction").is_empty() {
                 let a = m.s("leftmouseupaction").to_owned();
                 if !a.starts_with("[!") && !a.starts_with('!') {
@@ -864,7 +1022,7 @@ impl Skin {
                         m.s("fontface")
                     };
                     let st = m.s("stringstyle").to_lowercase();
-                    if st.contains("bold") {
+                    if st.contains("bold") || m.n("fontweight", 400.) >= 700. {
                         flags |= 4
                     }
                     if st.contains("italic") {
@@ -893,11 +1051,32 @@ impl Skin {
                 }
                 "image" => {
                     if let Some(p) = image {
-                        scene.ops.push(Draw(
-                            r,
-                            m.n("imagealpha", 255.).clamp(0., 255.) as u32,
-                            Ink::Picture(p, [0.; 4]),
-                        ))
+                        let tint = rgba(m.s("imagetint"), 0xffffffff);
+                        let alpha = (m.n("imagealpha", 255.).clamp(0., 255.) * (tint & 255) as f64
+                            / 255.)
+                            .round() as u32;
+                        let mode = m.n("preserveaspectratio", 0.) as u8;
+                        let adjust = mask.is_none() && matches!(mode, 1 | 2) && w > 0. && h > 0.;
+                        let mut dest = r;
+                        if adjust {
+                            let sx = w / auto[0];
+                            let sy = h / auto[1];
+                            let scale = if mode == 1 { sx.min(sy) } else { sx.max(sy) };
+                            let (iw, ih) = (scale * auto[0], scale * auto[1]);
+                            dest = [x + (w - iw) / 2., y + (h - ih) / 2., iw, ih];
+                            if mode == 2 {
+                                scene.ops.push(Draw(r, 0, Ink::Clip));
+                            }
+                        }
+                        let ink = if mask.is_some() || tint >> 8 != 0xffffff {
+                            Ink::Filtered(p, mask)
+                        } else {
+                            Ink::Picture(p, [0.; 4])
+                        };
+                        scene.ops.push(Draw(dest, (tint & 0xffffff00) | alpha, ink));
+                        if adjust && mode == 2 {
+                            scene.ops.push(Draw([0., 0., 1., 1.], 0, Ink::EndClip));
+                        }
                     }
                 }
                 "bar" => {
@@ -989,31 +1168,92 @@ impl Skin {
                     }
                 }
                 "shape" => {
-                    for (key, v) in &m {
-                        if key.starts_with("shape") {
-                            let mut parts = v.split('|').map(str::trim);
-                            let base = parts.next().unwrap_or("");
-                            let (form, params) = base.split_once(' ').unwrap_or(("", ""));
-                            let a = numbers(params);
-                            let color = parts
-                                .find_map(|s| {
-                                    s.to_lowercase()
-                                        .strip_prefix("fill color ")
-                                        .map(|c| rgba(c, 0xffffffff))
-                                })
-                                .unwrap_or(0xffffffff);
-                            let (rect, ink) = match form.to_lowercase().as_str() {
-                                "rectangle" => ([x + a[0], y + a[1], a[2], a[3]], Ink::Box(a[4])),
-                                "ellipse" => (
-                                    [x + a[0] - a[2], y + a[1] - a[3], 2. * a[2], 2. * a[3]],
+                    let mut shapes = m
+                        .iter()
+                        .filter_map(|(k, v)| {
+                            let suffix = k.strip_prefix("shape")?;
+                            Some((
+                                if suffix.is_empty() {
+                                    1
+                                } else {
+                                    suffix.parse::<u32>().ok()?
+                                },
+                                v,
+                            ))
+                        })
+                        .collect::<Vec<_>>();
+                    shapes.sort_by_key(|(index, _)| *index);
+                    for (_, v) in shapes {
+                        let mut parts = v.split('|').map(str::trim);
+                        let Some((form, params)) = parts.next().unwrap_or("").split_once(' ')
+                        else {
+                            self.note("Unsupported shape".into());
+                            continue;
+                        };
+                        let a = numbers(params);
+                        let (mut color, mut stroke, mut thickness) = (0xffffffff, 0x000000ff, 1.);
+                        for part in parts {
+                            let lower = part.to_lowercase();
+                            if let Some(c) = lower.strip_prefix("fill color ") {
+                                color = rgba(c, 0xffffffff)
+                            } else if let Some(c) = lower
+                                .strip_prefix("stroke color ")
+                                .or_else(|| lower.strip_prefix("strokecolor "))
+                            {
+                                stroke = rgba(c, 0x000000ff)
+                            } else if let Some(t) = lower.strip_prefix("strokewidth ") {
+                                thickness = num(t.trim()).unwrap_or(1.).clamp(0., 512.) as f32
+                            } else if !part.is_empty() {
+                                self.note(format!("Shape modifier {part}"))
+                            }
+                        }
+                        let (rect, ink, border) = match form.to_ascii_lowercase().as_str() {
+                            "rectangle" => (
+                                [x + a[0], y + a[1], a[2], a[3]],
+                                Ink::Box(a[4]),
+                                Ink::Outline(a[4], thickness),
+                            ),
+                            "ellipse" => {
+                                let ry = if params.split(',').count() < 4 {
+                                    a[2]
+                                } else {
+                                    a[3]
+                                };
+                                (
+                                    [x + a[0] - a[2], y + a[1] - ry, 2. * a[2], 2. * ry],
                                     Ink::Oval,
-                                ),
-                                _ => {
-                                    self.note(format!("Shape {form}"));
-                                    continue;
+                                    Ink::OvalOutline(thickness),
+                                )
+                            }
+                            "line" => {
+                                if thickness > 0. {
+                                    scene.ops.push(Draw(
+                                        [x, y, 1., 1.],
+                                        stroke,
+                                        Ink::Line(
+                                            vec![[x + a[0], y + a[1]], [x + a[2], y + a[3]]],
+                                            thickness,
+                                        ),
+                                    ));
+                                    scene.size[0] =
+                                        scene.size[0].max(x + a[0].max(a[2]) + thickness / 2.);
+                                    scene.size[1] =
+                                        scene.size[1].max(y + a[1].max(a[3]) + thickness / 2.);
                                 }
-                            };
-                            scene.ops.push(Draw(rect, color, ink));
+                                continue;
+                            }
+                            _ => {
+                                self.note(format!("Shape {form}"));
+                                continue;
+                            }
+                        };
+                        scene.ops.push(Draw(rect, color, ink));
+                        if thickness > 0. && stroke & 255 != 0 {
+                            scene.ops.push(Draw(rect, stroke, border));
+                            for i in 0..2 {
+                                scene.size[i] =
+                                    scene.size[i].max(rect[i] + rect[i + 2] + thickness / 2.);
+                            }
                         }
                     }
                 }
@@ -1024,7 +1264,16 @@ impl Skin {
         self.dirty = false;
         let rm = self.ini.section("rainmeter");
         let margins = numbers(rm.s("backgroundmargins"));
-        for Draw([x, y, w, h], _, _) in &scene.ops {
+        let mut clipped = false;
+        for Draw([x, y, w, h], _, ink) in &scene.ops {
+            if matches!(ink, Ink::EndClip) {
+                clipped = false;
+                continue;
+            }
+            if clipped {
+                continue;
+            }
+            clipped = matches!(ink, Ink::Clip);
             scene.size[0] = scene.size[0].max(x + w);
             scene.size[1] = scene.size[1].max(y + h)
         }
@@ -1121,6 +1370,8 @@ fn known_option(k: &str) -> bool {
             | "fontsize"
             | "fontcolor"
             | "clipstring"
+            | "clipstringw"
+            | "clipstringh"
             | "text"
             | "scale"
             | "percentual"
@@ -1128,6 +1379,11 @@ fn known_option(k: &str) -> bool {
             | "autoscale"
             | "imagename"
             | "imagealpha"
+            | "preserveaspectratio"
+            | "imagetint"
+            | "maskimagename"
+            | "defaultpath"
+            | "group"
             | "barcolor"
             | "barorientation"
             | "flip"
@@ -1151,6 +1407,8 @@ fn known_option(k: &str) -> bool {
             | "iftrueaction"
             | "iffalseaction"
             | "leftmouseupaction"
+            | "mouseoveraction"
+            | "mouseleaveaction"
             | "formula"
             | "processor"
             | "drive"
@@ -1174,7 +1432,16 @@ fn known_option(k: &str) -> bool {
             | "scriptfile"
             | "dynamicvariables"
             | "antialias"
-    ) || ["measurename", "shape", "localfont"].iter().any(|prefix| {
+    ) || [
+        "measurename",
+        "shape",
+        "localfont",
+        "ifcondition",
+        "iftrueaction",
+        "iffalseaction",
+    ]
+    .iter()
+    .any(|prefix| {
         k.strip_prefix(prefix)
             .is_some_and(|s| s.chars().all(|c| c.is_ascii_digit()))
     })

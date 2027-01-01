@@ -66,7 +66,7 @@ fn icon(version: &str) {
     header.extend(payload);
     let ico = dir.join("widgets.ico");
     fs::write(&ico, header).unwrap();
-    let numeric = version.replace('.', ",");
+    let numeric = format!("{version}.0").replace('.', ",");
     let rc = dir.join("application.rc");
     fs::write(
         &rc,

@@ -38,7 +38,7 @@ pub struct Player {
     blocks: bool,
     pub pointer: Option<[f32; 2]>,
 }
-fn clock(time: f64) -> String {
+pub(crate) fn clock(time: f64) -> String {
     let seconds = time as u64;
     if seconds >= 3600 {
         format!(

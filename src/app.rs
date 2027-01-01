@@ -17,12 +17,18 @@ struct Widget {
     style: Style,
     next: Instant,
     shown: bool,
+    pointer: Option<[f32; 2]>,
 }
 impl Widget {
-    fn create(p: &Placement, liquid: bool) -> Result<Self> {
+    fn create(p: &Placement) -> Result<Self> {
         let skin = Skin::open(p.item.clone())?;
-        let mut win = Window::create(false, p.pos)?;
-        win.style(&p.style, liquid);
+        let interval = if p.style.rate == 0 {
+            skin.rate
+        } else {
+            p.style.rate
+        };
+        let mut win = Window::create_surface(false, p.pos, interval >= 250)?;
+        win.style(&p.style);
         Ok(Self {
             win,
             skin,
@@ -30,6 +36,7 @@ impl Widget {
             style: p.style.clone(),
             next: Instant::now(),
             shown: false,
+            pointer: None,
         })
     }
     fn placement(&self) -> Placement {
@@ -37,6 +44,24 @@ impl Widget {
             item: self.skin.item.clone(),
             style: self.style.clone(),
             pos: pos(self.win.h),
+        }
+    }
+    fn hover(&mut self, point: Option<[f32; 2]>) {
+        let old = self.pointer;
+        if old.is_none() && point.is_some() {
+            track_leave(self.win.h);
+        }
+        self.pointer = point;
+        for (r, over, leave) in &self.scene.hover {
+            let hit = |pos: Option<[f32; 2]>| pos.is_some_and(|[x, y]| inside(*r, x, y));
+            if hit(old) == hit(point) {
+                continue;
+            }
+            let action = if hit(point) { over } else { leave };
+            if !action.is_empty() {
+                self.skin.bang(action);
+                self.next = Instant::now();
+            }
         }
     }
     fn draw(&mut self, graphics: &Graphics, data: &Data) -> Result<bool> {
@@ -143,7 +168,7 @@ impl App {
             if !items.iter().any(|i| i.path == p.item.path) && p.item.path.is_file() {
                 items.push(p.item.clone())
             }
-            match Widget::create(p, s.liquid) {
+            match Widget::create(p) {
                 Ok(w) => widgets.push(w),
                 Err(e) => {
                     status = format!("{} · {e}", p.item.name);
@@ -211,7 +236,7 @@ impl App {
         self.ui.hits = Vec::new();
         self.ui.hover = None;
         self.ui.preview = None;
-        if self.widgets.is_empty() {
+        if self.widgets.iter().all(|w| w.win.layered) {
             self.g = None;
         } else if let Some(g) = &self.g {
             g.trim();
@@ -232,12 +257,6 @@ impl App {
             self.win.radius(self.s.corner_radius),
             1.,
         );
-        for w in &mut self.widgets {
-            let enabled = self.s.liquid && w.style.glass;
-            if w.win.glass != enabled {
-                w.win.effect(enabled, true, WINDOW_RADIUS, w.style.opacity);
-            }
-        }
         self.ui.refresh = true
     }
     fn select(&mut self, id: usize) -> Result<()> {
@@ -248,7 +267,9 @@ impl App {
         self.demo = None;
         self.ui.refresh = true;
         self.ui.field = "";
-        if let Some(it) = self.items.get(id) {
+        if let Some(it) = self.items.get(id)
+            && !self.widgets.iter().any(|w| w.skin.item.path == it.path)
+        {
             let skin = Skin::open(it.clone())?;
             self.demo = Some(Demo {
                 skin,
@@ -257,6 +278,10 @@ impl App {
             });
         }
         Ok(())
+    }
+    fn selected_widget(&self) -> Option<usize> {
+        let path = &self.items.get(self.sel)?.path;
+        self.widgets.iter().position(|w| w.skin.item.path == *path)
     }
     fn visible_style(&self) -> Style {
         self.items
@@ -269,7 +294,7 @@ impl App {
         if let Some(i) = self.items.get(self.sel) {
             self.s.saved.insert(i.path.clone(), style.clone());
             if let Some(w) = self.widgets.iter_mut().find(|w| w.skin.item.path == i.path) {
-                w.win.style(&style, self.s.liquid);
+                w.win.style(&style);
                 w.style = style;
                 w.skin.dirty = true;
                 w.next = Instant::now();
@@ -301,6 +326,9 @@ impl App {
             .position(|w| w.skin.item.path == item.path)
         {
             self.widgets.remove(j);
+            if n == self.sel && !self.suspended {
+                self.select(n)?;
+            }
         } else {
             ensure!(self.widgets.len() < 100, "Widget limit");
             let idx = self.widgets.len() as i32;
@@ -313,10 +341,21 @@ impl App {
                     30 + idx % ((sh - 80) / 130).max(1) * 130,
                 ],
             };
-            let mut w = Widget::create(&p, self.s.liquid)?;
+            let mut w = Widget::create(&p)?;
             let d = self.monitor.data.lock().unwrap().clone();
             w.draw(Graphics::ensure(&mut self.g)?, &d)?;
-            ensure!(!w.scene.ops.is_empty(), "No supported visible meters");
+            if w.scene.ops.is_empty() {
+                anyhow::bail!(
+                    "{}",
+                    w.skin
+                        .notes
+                        .first()
+                        .map_or("No supported visible meters", String::as_str)
+                );
+            }
+            if self.sel == n {
+                self.demo = None;
+            }
             self.widgets.push(w);
             self.poll = Instant::now();
         }
@@ -327,7 +366,7 @@ impl App {
         let mut list = vec![];
         ensure!(layout.len() <= 100, "Layout too large");
         for p in &layout {
-            let w = Widget::create(p, self.s.liquid)?;
+            let w = Widget::create(p)?;
             list.push(w)
         }
         for p in &layout {
@@ -337,6 +376,9 @@ impl App {
             }
         }
         self.widgets = list;
+        if !self.suspended {
+            self.select(self.sel)?;
+        }
         self.changed();
         Ok(())
     }
@@ -485,11 +527,15 @@ impl App {
                     }
                 }
                 "notes" => {
-                    if let Some(d) = &self.demo {
+                    if let Some(notes) = self
+                        .selected_widget()
+                        .map(|idx| &self.widgets[idx].skin.notes)
+                        .or_else(|| self.demo.as_ref().map(|d| &d.skin.notes))
+                    {
                         unsafe {
                             MessageBoxW(
                                 Some(h),
-                                &HSTRING::from(d.skin.notes.join("\n")),
+                                &HSTRING::from(notes.join("\n")),
                                 windows::core::w!("Compatibility"),
                                 MB_OK | MB_ICONINFORMATION,
                             );
@@ -553,7 +599,6 @@ impl App {
                 }
                 _ => {
                     match id {
-                        "glass" => style.glass = !style.glass,
                         "lock" => style.locked = !style.locked,
                         "pass" => style.pass = !style.pass,
                         "rate" => {
@@ -759,6 +804,14 @@ impl App {
                     moved: false,
                 });
             }
+            POINTER_LEAVE => {
+                if let Some(i) = index {
+                    self.widgets[i].hover(None);
+                } else {
+                    self.ui.hover = None;
+                    self.ui.refresh = true;
+                }
+            }
             WM_MOUSEMOVE => {
                 if let Some((r, id)) = self.slide {
                     self.slider(r, id, x)
@@ -781,11 +834,18 @@ impl App {
                     }
                 } else if manager {
                     let over = self.ui.hit(x, y).map(|p| p.1);
+                    if self.ui.hover.is_none() && over.is_some() {
+                        track_leave(h);
+                    }
                     if over != self.ui.hover {
                         self.ui.hover = over;
                         self.ui.refresh = true
                     }
                     rf_glass::pointer_over(self.win.id());
+                } else if let Some(i) = index {
+                    let widget = &mut self.widgets[i];
+                    let scale = widget.win.scale;
+                    widget.hover(Some([px / scale, py / scale]));
                 }
             }
             WM_LBUTTONUP => {
@@ -814,8 +874,12 @@ impl App {
                                 widget.next = Instant::now();
                                 match action.as_deref() {
                                     Some("!deactivateconfig") => {
+                                        let selected = self.selected_widget() == Some(i);
                                         self.widgets.remove(i);
-                                        self.changed()
+                                        self.changed();
+                                        if selected && !self.suspended {
+                                            self.select(self.sel)?;
+                                        }
                                     }
                                     Some("!refresh") => {
                                         widget.skin = Skin::open(widget.skin.item.clone())?
@@ -876,15 +940,25 @@ impl App {
                 self.weather = now + Duration::from_secs(900)
             }
         }
+        let selected = if visible && self.ui.page < 2 {
+            self.selected_widget()
+        } else {
+            None
+        };
         let data = self.monitor.data.lock().unwrap().clone();
-        for w in &mut self.widgets {
+        for (index, w) in self.widgets.iter_mut().enumerate() {
             if now >= w.next {
                 self.metrics[0] += 1;
                 if !w.shown {
                     self.stack_due = now;
                 }
                 match w.draw(Graphics::ensure(&mut self.g)?, &data) {
-                    Ok(true) => self.metrics[1] += 1,
+                    Ok(true) => {
+                        self.metrics[1] += 1;
+                        if selected == Some(index) {
+                            self.ui.refresh = true;
+                        }
+                    }
                     Ok(false) => {}
                     Err(e) => {
                         self.ui.status = e.to_string();
@@ -956,19 +1030,25 @@ impl App {
                     &self.s,
                     (&self.items, self.sel),
                     &style,
-                    self.demo.as_ref().map_or(&[], |d| d.skin.notes.as_slice()),
+                    selected
+                        .map(|i| self.widgets[i].skin.notes.as_slice())
+                        .or_else(|| self.demo.as_ref().map(|d| d.skin.notes.as_slice()))
+                        .unwrap_or_default(),
                 );
                 let scale = self.win.scale;
                 let surf = self.win.surf.as_mut().context("Missing foreground")?;
                 surf.start();
                 let mut result = surf.paint(&self.ui.ops, scale, 0., 0., 1.);
-                if let (Some(d), Some([x, y, w, h])) = (&self.demo, self.ui.preview) {
-                    let [a, b] = d.scene.size;
+                let preview = selected
+                    .map(|i| &self.widgets[i].scene)
+                    .or_else(|| self.demo.as_ref().map(|d| &d.scene));
+                if let (Some(scene), Some([x, y, w, h])) = (preview, self.ui.preview) {
+                    let [a, b] = scene.size;
                     let zoom = (w / a).min(h / b).min(style.zoom * 1.25);
                     if result.is_ok() {
                         result = surf.preview(
                             [x * scale, y * scale, w * scale, h * scale],
-                            &d.scene.ops,
+                            &scene.ops,
                             scale * zoom,
                             (x + (w - a * zoom) / 2.) * scale,
                             (y + (h - b * zoom) / 2.) * scale,
@@ -1093,15 +1173,14 @@ fn manager_workflow() -> Result<()> {
     }
     let sel = app.sel;
     app.command(Toggle(sel))?;
-    app.command(Click("glass"))?;
-    assert!(app.widgets[0].win.glass);
+    assert!(app.demo.is_none());
+    assert!(!app.widgets[0].win.glass);
     app.command(Click("liquid"))?;
     assert!(!app.win.glass && !app.widgets[0].win.glass);
     app.save()?;
     assert!(!Settings::load(&dir.join("settings.json"))?.liquid);
     app.command(Click("liquid"))?;
-    assert!(app.win.glass && app.widgets[0].win.glass);
-    app.command(Click("glass"))?;
+    assert!(app.win.glass && !app.widgets[0].win.glass);
     app.command(Click("lock"))?;
     app.command(Click("pass"))?;
     app.slider([0., 0., 100., 20.], 0, 46.);

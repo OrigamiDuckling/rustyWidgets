@@ -171,7 +171,7 @@ fn brew_clock() -> anyhow::Result<()> {
         .collect::<Vec<_>>();
     println!("Brew {:?}, {:?}, {:?}", scene.size, labels, skin.notes);
     let g = Graphics::new()?;
-    let mut win = Window::create(false, [0, 0])?;
+    let mut win = Window::create_surface(false, [0, 0], true)?;
     win.fit(&g, scene.size, 1., false)?;
     let surf = win.surf.as_mut().unwrap();
     surf.start();
@@ -336,4 +336,137 @@ fn scroll_settles_and_clamps() {
     assert_eq!(ui.scroll, 5.);
     ui.wheel(480.);
     assert_eq!(ui.target, 0.);
+}
+
+#[test]
+fn installed_scenes() -> anyhow::Result<()> {
+    use crate::{
+        graphics::Graphics,
+        native::{self, Window},
+    };
+    native::init()?;
+    let root = crate::settings::library_path();
+    let g = Graphics::new()?;
+    let mut win = Window::create_surface(false, [0, 0], true)?;
+    let cover = root.join(r"NebrutalismPlayer\@Resources\cover\Default.png");
+    std::fs::create_dir_all("target/checks")?;
+    let sample = Data {
+        track: "A test title".into(),
+        artist: "Test artist".into(),
+        playing: true,
+        duration: 185.,
+        position: 72.,
+        art: cover.exists().then_some(cover),
+        battery: Some(70.),
+        ..Default::default()
+    };
+    for (n, item) in scan(&root).into_iter().enumerate() {
+        let suite = item.name.split(" / ").next().unwrap();
+        if !matches!(
+            suite,
+            "Brew"
+                | "Simple Clock 2.0"
+                | "Elegant Music Player"
+                | "NebrutalismPlayer"
+                | "Urban Clock 1"
+                | "Frost"
+        ) || (suite == "Frost" && item.name != "Frost / Frost")
+        {
+            continue;
+        }
+        let mut skin = match Skin::open(item.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                println!("{n} {}: {e}", item.name);
+                continue;
+            }
+        };
+        let scene = skin.render(&sample, &Style::default());
+        println!(
+            "{n} {} {:?} {} {:?}",
+            item.name,
+            scene.size,
+            scene.ops.len(),
+            skin.notes.iter().take(7).collect::<Vec<_>>()
+        );
+        if scene.ops.is_empty() {
+            continue;
+        }
+        win.fit(&g, scene.size, 1., false)?;
+        let surf = win.surf.as_mut().unwrap();
+        surf.start();
+        surf.paint(&scene.ops, win.scale, 0., 0., 1.)?;
+        surf.snapshot(&format!("target/checks/skin{n}.png"))?;
+    }
+    Ok(())
+}
+#[test]
+fn player_state_and_shape() -> anyhow::Result<()> {
+    let dir = std::env::temp_dir().join(format!("rw-state-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("player.ini");
+    std::fs::write(
+        &path,
+        r#"[Variables] ; inline comment
+Size=120
+[Track]
+Measure=Plugin
+Plugin=NowPlaying.dll
+PlayerType=Title
+Substitute="":"Unknown"
+[Duration]
+Measure=NowPlaying
+PlayerType=Duration
+[Progress]
+Measure=NowPlaying
+PlayerType=Progress
+[State]
+Measure=NowPlaying
+PlayerType=State
+IfCondition=State=1
+IfTrueAction=[!HideMeterGroup Play]
+IfCondition2=State=2
+IfTrueAction2=[!ShowMeterGroup Play]
+[Label]
+Meter=String
+Group=Play
+Text=%1 %2
+MeasureName=Track
+MeasureName2=Duration
+[Bar]
+Meter=Shape
+Shape=Rectangle 0,0,(#Size#*[Progress]/100),8 | StrokeWidth 2 | Stroke Color 10,20,30
+Shape2=Ellipse 5,5,3 | StrokeWidth 0
+"#,
+    )?;
+    let mut s = Skin::open(Item::file(&path, &dir))?;
+    let mut d = Data {
+        duration: 120.,
+        position: 60.,
+        ..Default::default()
+    };
+    let draw = |s: &mut Skin, d: &Data| s.render(d, &Style::default());
+    let a = draw(&mut s, &d);
+    assert!(
+        a.ops
+            .iter()
+            .any(|op| matches!(&op.2,Ink::Text(t,..) if t=="Unknown 2:00"))
+    );
+    assert!(
+        a.ops
+            .iter()
+            .any(|op| matches!(op, Draw([_, _, 60., 8.], 0x0a141eff, Ink::Outline(_, 2.))))
+    );
+    assert!(
+        a.ops
+            .iter()
+            .any(|op| matches!(op, Draw([_, _, 6., 6.], _, Ink::Oval)))
+    );
+    d.track = "Test".into();
+    d.playing = true;
+    assert_eq!(draw(&mut s, &d).ops.len(), 3);
+    d.playing = false;
+    assert_eq!(draw(&mut s, &d).ops.len(), 4);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
 }

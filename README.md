@@ -1,8 +1,8 @@
-# rustyWidgets 0.1.8.2
+# rustyWidgets 0.1.9
 
 Native Windows x64 preview. It runs without a Rainmeter process. Keep your existing Rainmeter setup until you have checked your skins. See [Compatibility](docs/COMPATIBILITY.md) for missing features.
 
-## Upgrading from 0.1.0 through 0.1.8.1
+## Upgrading from 0.1.0 through 0.1.8.2
 
 Choose **Exit** in the old manager or tray before opening the new executable. The app reads your previous library, layout and appearance settings. The skin INI now controls text, font, color and spacing.
 
@@ -16,16 +16,16 @@ Double-click **rustyWidgets.exe**. No installer, external Lua runtime, administr
 2. Use **Add folder** to point to a different Skins directory. Use **Import skin** or drop a local folder, INI or RMSKIN on the manager. Packages are extracted under `Packages` without executing bundled binaries. Choose an INI variant after import. Only open skins and settings you trust.
 3. Select a row to preview it. Click **+** or **Add to desktop**. The checkmark removes that instance from the desktop and keeps its files. Review notices under the settings panel before relying on imported content.
 4. Drag a widget to position it. Use the mouse wheel to scale it. The widget stays within the work area of the display under the pointer. Oversized skins scale down to fit. Right-click a widget to open its settings. Turn off click-through from **On desktop** when you need mouse input again. Widgets stay on the desktop below application windows. Older layer preferences are ignored when loading saved layouts. Lock prevents moving or wheel-resizing.
-5. Scale, opacity, glass, lock, click-through and refresh settings apply directly. For advanced changes choose **Edit INI**, save in Notepad, then **Reload** or F5. This command opens the actual file, including for a linked Rainmeter skin. Back it up first.
+5. Scale, opacity, lock, click-through and refresh settings apply directly. For advanced changes choose **Edit INI**, save in Notepad, then **Reload** or F5. This command opens the actual file, including for a linked Rainmeter skin. Back it up first.
 6. **Layouts** saves up to seven named arrangements. Saving the same name replaces that preset. JSON export includes local paths, preferences and weather coordinates, not skin files. Import uses local paths, clears the weather location, and backs up the previous settings if present.
-7. **Appearance** controls the glass look, theme and per-user Windows startup. Glass on individual widgets is opt-in. The manager displays the real engine state. When capture fails, the foreground uses a solid color. The DXGI capture mode may exclude glass windows from screenshots or streaming.
+7. **Appearance** controls the glass look, theme and per-user Windows startup. Liquid Glass applies only to the manager. Older widget glass settings are ignored. The manager displays the real engine state. When capture fails, the foreground uses a solid color. The DXGI capture mode may exclude glass windows from screenshots or streaming.
 8. With a tray icon, closing the manager keeps desktop widgets running. Reopen from the icon or launch again. Choose **Exit** to stop. If Windows rejects the icon, close exits.
 
-The manager releases its preview and drawing surface when hidden or minimized. Launching with --tray defers manager graphics until first use. Active widgets still use the shared graphics device.
+The manager releases its preview and drawing surface when hidden or minimized. Launching with --tray defers manager graphics until first use. Skins opening at intervals of 250 ms or longer use Direct2D software rendering in layered windows. Faster skins and the manager use GPU composition. The choice is made when the widget opens.
 
 ## Themes and skins
 
-Turn **Appearance > Liquid Glass** off for a solid manager with desktop capture disabled. Switching back to **Liquid Glass** restores your settings and any opted-in glass widgets. **Edge radius** remains available in either mode and applies to the restored manager. The version appears at the bottom of Appearance.
+Turn **Appearance > Liquid Glass** off for a solid manager with desktop capture disabled. Switching back to **Liquid Glass** restores the manager settings. **Edge radius** remains available in either mode and applies to the restored manager. The version appears at the bottom of Appearance.
 
 Open **Skin sites** to browse [Rainmeter Discover](https://www.rainmeter.net/discover/), the [DeviantArt gallery](https://www.deviantart.com/rainmeter/gallery), [Rainmeter Forums](https://forum.rainmeter.net/viewforum.php?f=27) or [r/Rainmeter](https://www.reddit.com/r/Rainmeter/). Open Site passes a fixed HTTPS address to the default Windows browser. Downloads and imports remain manual. Community uploads are not verified individually.
 

@@ -38,4 +38,16 @@ Short Windows working set comparison against 0.1.8.1. One fresh process per mode
 
 The probe omits the tray icon. Windows denied desktop ordering and the manager did not report live capture frames. The small differences with widgets could be normal variation. Background startup does not measure memory after closing a previously open manager. Some build and test work overlapped the new run. These figures do not predict another skin's footprint.
 
-- Executable size is 4,786,176 bytes. SHA-256 is `f3fa539228f41566d2c4acb4969a8568a1718a0fc27a3142c2b5ef4089cbf37f`.
+## 0.1.9
+
+Windows x64, two monitors, five samples per mode after a three-second startup interval. [Probe output](benchmarks-0.1.9.json). Tests and compilation overlapped part of the run. The same illustro Clock and System setup was used for both releases.
+
+| Mode | 0.1.8.2 working set MiB | 0.1.9 working set MiB | 0.1.9 total CPU |
+| --- | ---: | ---: | ---: |
+| Background start, no widgets | 12.30 | 12.29 | 0.000% |
+| Background start, two widgets | 51.50 | 30.09 | 0.078% |
+| Manager open, two widgets | 53.84 | 70.44 | 0.232% |
+
+The software path reduced background memory for these two widgets. With the manager open the process used more memory. CPU samples increased from 0.000% and 0.052% for the previous two-widget and UI runs respectively. Timing granularity limits such short comparisons. Desktop ordering was denied and the UI reported zero glass frames. These tests do not establish faster rendering, lower memory for other skins, or parity with Rainmeter.
+
+- Executable size is 4,849,664 bytes. SHA-256 is `e2ac10c30f7465613128bbeda0c982d4118f0668b114d8c88e5e4b488cb0e7ab`.

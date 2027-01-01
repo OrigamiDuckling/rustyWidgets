@@ -414,7 +414,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rf-glass"
-version = "0.1.8+2"
+version = "0.1.9"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -431,7 +431,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustyWidgets"
-version = "0.1.8+2"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "cc",

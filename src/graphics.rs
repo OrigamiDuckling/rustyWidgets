@@ -1,4 +1,4 @@
-//! One D3D device per process. Each window owns a transparent DirectComposition foreground.
+//! Shared Direct2D drawing. Small, infrequently updated widgets can skip the D3D device.
 use crate::runtime::*;
 use std::{
     cell::RefCell,
@@ -15,9 +15,11 @@ use windows::{
             DirectComposition::*,
             DirectWrite::*,
             Dxgi::{Common::*, *},
+            Gdi::{self, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
             Imaging::*,
         },
         System::Com::*,
+        UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
     },
     core::*,
 };
@@ -58,22 +60,117 @@ pub fn dimensions(p: &Path) -> Option<[f32; 2]> {
     })
 }
 pub struct Graphics {
+    gpu: std::cell::OnceCell<Gpu>,
+    fonts: IDWriteFactory,
+}
+struct Gpu {
     d3: ID3D11Device,
     d2: ID2D1Device,
     dx: IDXGIFactory2,
     dc: IDCompositionDevice,
-    fonts: IDWriteFactory,
 }
+type ImageKey = (PathBuf, u32, u32, Option<PathBuf>, bool);
 pub struct Surface {
     pub wh: (u32, u32),
-    ctx: ID2D1DeviceContext,
-    chain: IDXGISwapChain1,
-    _target: IDCompositionTarget,
-    _root: IDCompositionVisual,
+    ctx: ID2D1RenderTarget,
+    output: Output,
     fonts: IDWriteFactory,
-    images: HashMap<(PathBuf, u32, u32), ID2D1Bitmap1>,
+    images: HashMap<ImageKey, ID2D1Bitmap>,
     formats: HashMap<(String, u32, u8, usize), IDWriteTextFormat>,
     brush: ID2D1SolidColorBrush,
+}
+enum Output {
+    Composition {
+        chain: IDXGISwapChain1,
+        _target: IDCompositionTarget,
+        _root: IDCompositionVisual,
+    },
+    Layer(Layer),
+}
+struct Layer {
+    hwnd: HWND,
+    dc: Gdi::HDC,
+    bitmap: Gdi::HBITMAP,
+    old: Gdi::HGDIOBJ,
+    #[cfg(test)]
+    bits: *mut std::ffi::c_void,
+}
+impl Drop for Layer {
+    fn drop(&mut self) {
+        // Restore the borrowed stock object before deleting our bitmap and private DC.
+        unsafe {
+            let _ = Gdi::SelectObject(self.dc, self.old);
+            let _ = Gdi::DeleteObject(self.bitmap.into());
+            let _ = Gdi::DeleteDC(self.dc);
+        }
+    }
+}
+impl Layer {
+    fn new(hwnd: HWND, (w, h): (u32, u32)) -> Result<Self> {
+        // The top-down BGRA buffer is owned by the DIB and remains selected for the layer lifetime.
+        unsafe {
+            let info = Gdi::BITMAPINFO {
+                bmiHeader: Gdi::BITMAPINFOHEADER {
+                    biSize: size_of::<Gdi::BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(h as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                Gdi::CreateDIBSection(None, &info, Gdi::DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let dc = Gdi::CreateCompatibleDC(None);
+            let old = if dc.is_invalid() {
+                Gdi::HGDIOBJ::default()
+            } else {
+                Gdi::SelectObject(dc, bitmap.into())
+            };
+            if old.is_invalid() {
+                let _ = Gdi::DeleteObject(bitmap.into());
+                if !dc.is_invalid() {
+                    let _ = Gdi::DeleteDC(dc);
+                }
+                return Err(Error::from_hresult(E_FAIL));
+            }
+            Ok(Self {
+                hwnd,
+                dc,
+                bitmap,
+                old,
+                #[cfg(test)]
+                bits,
+            })
+        }
+    }
+    fn present(&self, (w, h): (u32, u32)) -> Result<()> {
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        // The DC contains premultiplied pixels from the completed Direct2D frame.
+        unsafe {
+            UpdateLayeredWindow(
+                self.hwnd,
+                None,
+                None,
+                Some(&SIZE {
+                    cx: w as i32,
+                    cy: h as i32,
+                }),
+                Some(self.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+        }
+    }
 }
 impl Graphics {
     pub fn ensure(slot: &mut Option<Self>) -> Result<&Self> {
@@ -85,13 +182,23 @@ impl Graphics {
     pub fn trim(&self) {
         // Release unused device caches only when the manager leaves the screen.
         unsafe {
-            self.d2.ClearResources(0);
-            if let Ok(device) = self.d3.cast::<IDXGIDevice3>() {
+            let Some(gpu) = self.gpu.get() else { return };
+            gpu.d2.ClearResources(0);
+            if let Ok(device) = gpu.d3.cast::<IDXGIDevice3>() {
                 device.Trim();
             }
         }
     }
     pub fn new() -> Result<Self> {
+        Ok(Self {
+            gpu: Default::default(),
+            fonts: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
+        })
+    }
+    fn gpu(&self) -> Result<&Gpu> {
+        if let Some(gpu) = self.gpu.get() {
+            return Ok(gpu);
+        }
         unsafe {
             let mut dev = None;
             for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
@@ -113,17 +220,53 @@ impl Graphics {
             }
             let d3 = dev.ok_or_else(|| Error::from_hresult(E_FAIL))?;
             let dxdev: IDXGIDevice = d3.cast()?;
-            Ok(Self {
+            let _ = self.gpu.set(Gpu {
                 d2: D2D1CreateDevice(&dxdev, None)?,
                 dx: dxdev.GetAdapter()?.GetParent()?,
                 dc: DCompositionCreateDevice(&dxdev)?,
-                fonts: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                 d3,
-            })
+            });
+            Ok(self.gpu.get().unwrap())
         }
     }
-    pub fn surface(&self, h: HWND, wh: (u32, u32)) -> Result<Surface> {
+    pub fn surface(&self, h: HWND, wh: (u32, u32), layered: bool) -> Result<Surface> {
         unsafe {
+            if layered {
+                let layer = Layer::new(h, wh)?;
+                let factory: ID2D1Factory =
+                    D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+                let dc = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.,
+                    dpiY: 96.,
+                    ..Default::default()
+                })?;
+                dc.BindDC(
+                    layer.dc,
+                    &RECT {
+                        left: 0,
+                        top: 0,
+                        right: wh.0 as i32,
+                        bottom: wh.1 as i32,
+                    },
+                )?;
+                dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                let brush = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+                return Ok(Surface {
+                    wh,
+                    ctx: dc.cast()?,
+                    output: Output::Layer(layer),
+                    fonts: self.fonts.clone(),
+                    images: Default::default(),
+                    formats: Default::default(),
+                    brush,
+                });
+            }
+            let gpu = self.gpu()?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: wh.0,
                 Height: wh.1,
@@ -138,15 +281,13 @@ impl Graphics {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let chain = self
-                .dx
-                .CreateSwapChainForComposition(&self.d3, &desc, None)?;
-            let target = self.dc.CreateTargetForHwnd(h, true)?;
-            let root = self.dc.CreateVisual()?;
+            let chain = gpu.dx.CreateSwapChainForComposition(&gpu.d3, &desc, None)?;
+            let target = gpu.dc.CreateTargetForHwnd(h, true)?;
+            let root = gpu.dc.CreateVisual()?;
             root.SetContent(&chain)?;
             target.SetRoot(&root)?;
-            self.dc.Commit()?;
-            let ctx = self
+            gpu.dc.Commit()?;
+            let ctx = gpu
                 .d2
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let surface: IDXGISurface = chain.GetBuffer(0)?;
@@ -166,10 +307,12 @@ impl Graphics {
             let brush = ctx.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
             Ok(Surface {
                 wh,
-                ctx,
-                chain,
-                _target: target,
-                _root: root,
+                ctx: ctx.cast()?,
+                output: Output::Composition {
+                    chain,
+                    _target: target,
+                    _root: root,
+                },
                 fonts: self.fonts.clone(),
                 images: Default::default(),
                 formats: Default::default(),
@@ -212,7 +355,10 @@ impl Surface {
     pub fn finish(&self) -> Result<()> {
         unsafe {
             self.ctx.EndDraw(None, None)?;
-            self.chain.Present(0, DXGI_PRESENT(0)).ok()
+            match &self.output {
+                Output::Composition { chain, .. } => chain.Present(0, DXGI_PRESENT(0)).ok(),
+                Output::Layer(l) => l.present(self.wh),
+            }
         }
     }
     pub fn preview(
@@ -279,6 +425,16 @@ impl Surface {
                         },
                         brush,
                     ),
+                    Ink::OvalOutline(t) => ctx.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: point([x + w / 2., y + h / 2.]),
+                            radiusX: w / 2.,
+                            radiusY: h / 2.,
+                        },
+                        brush,
+                        *t,
+                        None,
+                    ),
                     Ink::Oval => ctx.FillEllipse(
                         &D2D1_ELLIPSE {
                             point: point([x + w / 2., y + h / 2.]),
@@ -306,7 +462,7 @@ impl Surface {
                             let (family, weight) = font_spec(face, collection, *flags);
                             let f = self.fonts.CreateTextFormat(
                                 &HSTRING::from(family),
-                                collection.as_ref(),
+                                collection.as_deref(),
                                 weight,
                                 if flags & 8 != 0 {
                                     DWRITE_FONT_STYLE_ITALIC
@@ -368,19 +524,33 @@ impl Surface {
                             );
                         }
                     }
-                    Ink::Picture(p, _) | Ink::PlayerImage(p, _) => {
+                    Ink::Picture(p, _) | Ink::PlayerImage(p, _) | Ink::Filtered(p, _) => {
                         let ([l, t, bx, by], tint, round) = match ink {
                             Ink::PlayerImage(_, radius) => {
                                 ([0.; 4], c >> 8, (*radius / w.min(h)).clamp(0., 0.5))
                             }
+                            Ink::Filtered(_, mask) => {
+                                ([0.; 4], c >> 8, if mask.is_some() { w / h } else { 0. })
+                            }
                             Ink::Picture(_, m) => (*m, 0xffffff, 0.),
                             _ => unreachable!(),
                         };
-                        let key = (p.clone(), tint, round.to_bits());
+                        let mask = if let Ink::Filtered(_, mask) = ink {
+                            mask.clone()
+                        } else {
+                            None
+                        };
+                        let key = (
+                            p.clone(),
+                            tint,
+                            round.to_bits(),
+                            mask.clone(),
+                            matches!(ink, Ink::PlayerImage(..)),
+                        );
                         if !self.images.contains_key(&key) {
                             // A new cover replaces the previous track. Keep only images still used by this player.
-                            if matches!(ink, Ink::PlayerImage(..)) {
-                                self.images.retain(|(file,_,_),_| ops.iter().any(|op| matches!(&op.2, Ink::PlayerImage(path,_) | Ink::Picture(path,_) if path == file)));
+                            if matches!(ink, Ink::PlayerImage(..) | Ink::Filtered(..)) {
+                                self.images.retain(|(file,..),_| ops.iter().any(|op| matches!(&op.2, Ink::PlayerImage(path,_) | Ink::Picture(path,_) | Ink::Filtered(path,_) if path == file)));
                             }
                             if self.images.len() >= 24 {
                                 self.images.clear()
@@ -395,16 +565,77 @@ impl Surface {
                                 0.,
                                 WICBitmapPaletteTypeCustom,
                             )?;
-                            let props = D2D1_BITMAP_PROPERTIES1 {
+                            let props = D2D1_BITMAP_PROPERTIES {
                                 dpiX: 96.,
                                 dpiY: 96.,
                                 pixelFormat: D2D1_PIXEL_FORMAT {
                                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                                 },
-                                ..Default::default()
                             };
-                            let bitmap = if matches!(ink, Ink::PlayerImage(..)) {
+                            let bitmap = if matches!(ink, Ink::Filtered(..)) {
+                                let [sw, sh] = dimensions.map(|v| v as u32);
+                                // Masked images fill the meter with a centred crop. Crop before allocation.
+                                let (iw, ih) = if mask.is_some() {
+                                    (
+                                        ((sh as f32 * w / h).round() as u32).clamp(1, sw),
+                                        ((sw as f32 * h / w).round() as u32).clamp(1, sh),
+                                    )
+                                } else {
+                                    (sw, sh)
+                                };
+                                let crop = WICRect {
+                                    X: ((sw - iw) / 2) as i32,
+                                    Y: ((sh - ih) / 2) as i32,
+                                    Width: iw as i32,
+                                    Height: ih as i32,
+                                };
+                                let mut pixels = vec![0u8; (iw * ih * 4) as usize];
+                                conv.CopyPixels(&crop, iw * 4, &mut pixels)?;
+                                let mut coverage = Vec::new();
+                                if let Some(path) = mask {
+                                    let (_, frame, _) = decode(&path)?;
+                                    let scaler = f.CreateBitmapScaler()?;
+                                    scaler.Initialize(
+                                        &frame,
+                                        iw,
+                                        ih,
+                                        WICBitmapInterpolationModeLinear,
+                                    )?;
+                                    let mc = f.CreateFormatConverter()?;
+                                    mc.Initialize(
+                                        &scaler,
+                                        &GUID_WICPixelFormat32bppPBGRA,
+                                        WICBitmapDitherTypeNone,
+                                        None,
+                                        0.,
+                                        WICBitmapPaletteTypeCustom,
+                                    )?;
+                                    coverage.resize(pixels.len(), 0u8);
+                                    mc.CopyPixels(std::ptr::null(), iw * 4, &mut coverage)?;
+                                }
+                                let factors =
+                                    [tint & 255, (tint >> 8) & 255, (tint >> 16) & 255, 255];
+                                for (i, pixel) in
+                                    pixels.as_chunks_mut::<4>().0.iter_mut().enumerate()
+                                {
+                                    let a = coverage.get(i * 4 + 3).copied().unwrap_or(255) as u32;
+                                    for (channel, factor) in pixel.iter_mut().zip(factors) {
+                                        *channel = ((u32::from(*channel) * a * factor + 32512)
+                                            / 65025)
+                                            as u8;
+                                    }
+                                }
+                                ctx.CreateBitmap(
+                                    D2D_SIZE_U {
+                                        width: iw,
+                                        height: ih,
+                                    },
+                                    Some(pixels.as_ptr().cast()),
+                                    iw * 4,
+                                    &props,
+                                )?
+                            } else if matches!(ink, Ink::PlayerImage(..)) {
                                 // Decode once per artwork/tint. Center crop before applying
                                 // rounded coverage to all four premultiplied components.
                                 let [iw, ih] = dimensions.map(|v| v as u32);
@@ -484,9 +715,8 @@ impl Surface {
                                     bitmap,
                                     Some(&dst),
                                     color(*c, alpha).a,
-                                    D2D1_INTERPOLATION_MODE_LINEAR,
+                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                                     Some(&src),
-                                    None,
                                 )
                             }
                         }
@@ -503,7 +733,22 @@ impl Surface {
     pub fn pixels(&self) -> anyhow::Result<Vec<u8>> {
         unsafe {
             self.ctx.EndDraw(None, None)?;
-            let tex: ID3D11Texture2D = self.chain.GetBuffer(0)?;
+            let Output::Composition { chain, .. } = &self.output else {
+                let Output::Layer(layer) = &self.output else {
+                    unreachable!()
+                };
+                let _ = Gdi::GdiFlush();
+                let mut buf = std::slice::from_raw_parts(
+                    layer.bits.cast::<u8>(),
+                    self.wh.0 as usize * self.wh.1 as usize * 4,
+                )
+                .to_vec();
+                for px in buf.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                }
+                return Ok(buf);
+            };
+            let tex: ID3D11Texture2D = chain.GetBuffer(0)?;
             let dev = tex.GetDevice()?;
             let ctx = dev.GetImmediateContext()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -541,10 +786,23 @@ impl Surface {
         Ok(())
     }
 }
-pub type Fonts = Option<IDWriteFontCollection>;
+pub type Fonts = Option<std::rc::Rc<IDWriteFontCollection>>;
+type FontCache =
+    HashMap<Vec<(PathBuf, Option<std::time::SystemTime>)>, std::rc::Weak<IDWriteFontCollection>>;
+thread_local! { static FONT_CACHE:RefCell<FontCache>=RefCell::default(); }
 pub fn load_fonts(files: &[PathBuf]) -> Result<Fonts> {
     if files.is_empty() {
         return Ok(None);
+    }
+    // Suites share private fonts while in use. A weak entry never keeps a closed skin alive.
+    let key = files
+        .iter()
+        .map(|p| (p.clone(), p.metadata().and_then(|v| v.modified()).ok()))
+        .collect::<Vec<_>>();
+    if let Some(existing) =
+        FONT_CACHE.with_borrow(|cache| cache.get(&key).and_then(|weak| weak.upgrade()))
+    {
+        return Ok(Some(existing));
     }
     // Private DirectWrite set. Never register skin fonts globally.
     unsafe {
@@ -556,10 +814,15 @@ pub fn load_fonts(files: &[PathBuf]) -> Result<Fonts> {
         }
         let base: IDWriteFactory3 = factory.cast()?;
         builder.AddFontSet(&base.GetSystemFontSet()?)?;
-        Ok(Some(
+        let set = std::rc::Rc::new(
             base.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?)?
                 .cast()?,
-        ))
+        );
+        FONT_CACHE.with_borrow_mut(|cache| {
+            cache.retain(|_, entry| entry.strong_count() > 0);
+            cache.insert(key, std::rc::Rc::downgrade(&set));
+        });
+        Ok(Some(set))
     }
 }
 // Rainmeter skins often specify GDI family names such as "Metropolis Medium".
@@ -630,7 +893,7 @@ pub fn measure_text(
         let format = f
             .CreateTextFormat(
                 &HSTRING::from(family),
-                collection.as_ref(),
+                collection.as_deref(),
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,

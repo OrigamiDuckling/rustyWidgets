@@ -180,7 +180,12 @@ impl Ini {
                 line.len() <= 8192 && self.sections.len() < 2048,
                 "Skin limit"
             );
-            if let Some(k) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if let Some(k) = line
+                .strip_prefix('[')
+                .and_then(|s| s.split_once(']'))
+                .filter(|(_, tail)| tail.trim().is_empty() || tail.trim_start().starts_with(';'))
+                .map(|(name, _)| name)
+            {
                 current = k.trim().to_lowercase();
                 continue;
             }
@@ -189,10 +194,13 @@ impl Ini {
             };
             let key = key.trim().to_lowercase();
             let val = val.trim();
-            let val = val
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(val);
+            let val = if key == "substitute" {
+                val
+            } else {
+                val.strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(val)
+            };
             if key.starts_with("@include") {
                 let file = expand(val, &self.vars, '#', '#');
                 match i.asset(&file) {
