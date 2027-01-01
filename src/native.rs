@@ -16,6 +16,15 @@ use windows::{
     },
     core::*,
 };
+pub const UI_ZOOM: u32 = WM_APP + 27;
+fn zoom_step(key: usize) -> Option<isize> {
+    match VIRTUAL_KEY(key as u16) {
+        VK_ADD | VK_OEM_PLUS => Some(1),
+        VK_SUBTRACT | VK_OEM_MINUS => Some(-1),
+        _ => None,
+    }
+}
+thread_local! { static INTERACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub const TRAY: u32 = WM_APP + 10;
 pub const POINTER_LEAVE: u32 = 0x02A3; // WM_MOUSELEAVE
 pub fn track_leave(h: HWND) {
@@ -32,11 +41,11 @@ pub fn track_leave(h: HWND) {
 }
 pub type Event = (HWND, u32, usize, isize);
 thread_local! {static EVENTS:RefCell<VecDeque<Event>>=RefCell::default();}
-fn manager_scale(width: f32, height: f32, dpi: f32) -> f32 {
-    (width / crate::ui::SIZE[0])
+fn manager_scale(width: f32, height: f32, dpi: f32, zoom: f32) -> f32 {
+    let base = (width / crate::ui::SIZE[0])
         .min(height / crate::ui::SIZE[1])
-        .min(dpi)
-        .max(0.01)
+        .min(dpi);
+    (base * zoom).min(width / 780.).min(height / 448.).max(0.01)
 }
 fn frame_hit(x: f32, y: f32, width: f32, height: f32, scale: f32, maximized: bool) -> u32 {
     // Keep the entire caption button strip clickable through the resize border.
@@ -111,7 +120,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                     let y = (l.0 >> 16) as i16 as i32 - r.top;
                     let width = (r.right - r.left) as f32;
                     let height = (r.bottom - r.top) as f32;
-                    let scale = manager_scale(width, height, GetDpiForWindow(h) as f32 / 96.);
+                    let zoom = GetWindowLongPtrW(h, GWLP_USERDATA).max(100) as f32 / 100.;
+                    let scale = manager_scale(width, height, GetDpiForWindow(h) as f32 / 96., zoom);
                     return LRESULT(frame_hit(
                         x as f32,
                         y as f32,
@@ -135,6 +145,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 if let Some(position) = (l.0 as *mut WINDOWPOS).as_mut() {
                     position.flags |= SWP_NOZORDER | SWP_NOACTIVATE;
                 }
+                return LRESULT(0);
+            }
+            WM_ENTERSIZEMOVE if manager => INTERACTIVE.set(true),
+            WM_EXITSIZEMOVE if manager => {
+                INTERACTIVE.set(false);
+                EVENTS.with_borrow_mut(|q| q.push_back((h, WM_SIZE, 0, 0)));
+            }
+            WM_SIZE
+                if manager
+                    && w.0 != SIZE_MINIMIZED as usize
+                    && INTERACTIVE.get()
+                    && crate::app::resize_frame(h) =>
+            {
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
@@ -189,6 +212,16 @@ pub fn pump(wait: u32) {
         for _ in 0..250 {
             if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 break;
+            }
+            // Consume the shortcut before TranslateMessage can type into a text field.
+            if msg.message == WM_KEYDOWN
+                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                && GetKeyState(VK_MENU.0 as i32) >= 0
+                && let Some(step) = zoom_step(msg.wParam.0)
+                && GetWindowLongPtrW(msg.hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0
+            {
+                EVENTS.with_borrow_mut(|q| q.push_back((msg.hwnd, UI_ZOOM, 0, step)));
+                continue;
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -496,7 +529,7 @@ impl Window {
                 let _ = SetPropW(hw, &build_tag(), Some(HANDLE(hw.0)));
             }
             let factor = GetDpiForWindow(hw) as f32 / 96.;
-            let scale = manager_scale(w as f32, h as f32, factor);
+            let scale = manager_scale(w as f32, h as f32, factor, 1.);
             Ok(Self {
                 h: hw,
                 surf: None,
@@ -670,7 +703,13 @@ impl Window {
             let wh = if manager {
                 let mut r = RECT::default();
                 GetClientRect(self.h, &mut r)?;
-                self.scale = manager_scale(r.right as f32, r.bottom as f32, dpi);
+                // The manager owns GWLP_USERDATA. Keep synchronous caption hit tests
+                // in the same logical coordinates as the rendered controls.
+                let percent = (zoom * 100.).round() as isize;
+                if GetWindowLongPtrW(self.h, GWLP_USERDATA) != percent {
+                    SetWindowLongPtrW(self.h, GWLP_USERDATA, percent);
+                }
+                self.scale = manager_scale(r.right as f32, r.bottom as f32, dpi, zoom);
                 (r.right.max(1) as u32, r.bottom.max(1) as u32)
             } else {
                 let area = workspace(MonitorFromWindow(self.h, MONITOR_DEFAULTTONEAREST))?;
@@ -864,4 +903,17 @@ fn oversized_widget_stays_inside_monitor() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn manager_zoom_keys_and_limits() {
+    for key in [VK_ADD, VK_OEM_PLUS] {
+        assert_eq!(zoom_step(key.0 as usize), Some(1));
+    }
+    for key in [VK_SUBTRACT, VK_OEM_MINUS] {
+        assert_eq!(zoom_step(key.0 as usize), Some(-1));
+    }
+    assert_eq!(zoom_step(VK_F5.0 as usize), None);
+    assert_eq!(manager_scale(1920., 1080., 1., 1.2), 1.2);
+    assert_eq!(manager_scale(1280., 720., 1., 1.5), 1.5);
 }

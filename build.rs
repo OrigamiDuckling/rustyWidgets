@@ -66,7 +66,9 @@ fn icon(version: &str) {
     header.extend(payload);
     let ico = dir.join("widgets.ico");
     fs::write(&ico, header).unwrap();
-    let numeric = version.replace('.', ",");
+    // Windows fixed version fields contain four words. Preserve the full
+    // release label in the FileVersion and ProductVersion strings.
+    let numeric = version.split('.').take(4).collect::<Vec<_>>().join(",");
     let rc = dir.join("application.rc");
     fs::write(
         &rc,

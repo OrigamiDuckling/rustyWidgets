@@ -268,7 +268,7 @@ impl Ui {
             ("Appearance", "\u{e790}"),
         ];
         for (i, (t, glyph)) in sections.iter().enumerate() {
-            let y = 82. + i as f32 * 46.;
+            let y = 70. + (vh - 448.).clamp(0., 12.) + i as f32 * 46.;
             let r = [12., y, side - 24., 39.];
             let active = self.page == i;
             if active {
@@ -301,7 +301,7 @@ impl Ui {
         .iter()
         .enumerate()
         {
-            let y = dy + 521. + n as f32 * 42.;
+            let y = (dy + 521.).max(306.) + n as f32 * 42.;
             let r = [12., y, side - 24., 36.];
             if self.hover == Some(Click(action)) {
                 self.fill(r, self.tile, CONTROL_RADIUS)
@@ -313,22 +313,24 @@ impl Ui {
             }
         }
         self.label([x, 11., 330., 48.], sections[self.page].0, 25., self.fg, 4);
-        self.label(
-            [dx + 640., 6., 210., 36.],
-            &format!(
-                "{} active   ·   {} display{}",
-                s.active.len(),
-                crate::native::screens(),
-                if crate::native::screens() == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ),
-            13.,
-            self.muted,
-            2,
-        );
+        if vw >= 820. {
+            self.label(
+                [dx + 640., 6., 210., 36.],
+                &format!(
+                    "{} active   ·   {} display{}",
+                    s.active.len(),
+                    crate::native::screens(),
+                    if crate::native::screens() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ),
+                13.,
+                self.muted,
+                2,
+            );
+        }
         let max_icon = if win.maximized() {
             "\u{e923}"
         } else {
@@ -363,7 +365,20 @@ impl Ui {
             ));
             self.hits.push((r, Click(id)));
         }
+        let body_start = self.ops.len();
+        let body_hits = self.hits.len();
+        let footer = dy;
+        let dy = if self.page == 4 && !s.liquid {
+            dy.max(-225.)
+        } else if self.page >= 2 {
+            dy.max(0.)
+        } else {
+            dy
+        };
         if self.page >= 2 {
+            self.limit = ((dy - footer) / 50.).max(0.);
+            self.target = self.target.min(self.limit);
+            self.scroll = self.scroll.min(self.limit);
             win.lens(1, 0, None);
         }
         if self.page < 2 {
@@ -463,6 +478,13 @@ impl Ui {
                     Toggle(sel),
                     !on,
                 );
+                let compact = ((550. - vh) / 102.).clamp(0., 1.);
+                let dy = dy
+                    + if notes.is_empty() {
+                        52. * compact
+                    } else {
+                        25. * compact
+                    };
                 self.fill(
                     [a, 126., width, 261. + dy],
                     if dark { 0x00000026 } else { 0xffffff66 },
@@ -489,14 +511,14 @@ impl Ui {
                     false,
                 );
                 self.slider(
-                    [a, dy + 438., width],
+                    [a, dy + 438. - 9. * compact, width],
                     0,
                     "Scale",
                     (style.zoom - 0.4) / 2.6,
                     &format!("{:.0}%", style.zoom * 100.),
                 );
                 self.slider(
-                    [a, dy + 472., width],
+                    [a, dy + 472. - 13. * compact, width],
                     1,
                     "Opacity",
                     (style.opacity - 0.1) / 0.9,
@@ -511,14 +533,14 @@ impl Ui {
                 .enumerate()
                 {
                     self.button(
-                        [a + n as f32 * (bw + 6.), dy + 511., bw, 33.],
+                        [a + n as f32 * (bw + 6.), dy + 511. - 20. * compact, bw, 33.],
                         t,
                         Click(key),
                         on,
                     )
                 }
                 self.button(
-                    [a, dy + 555., width, 34.],
+                    [a, dy + 555. - 25. * compact, width, 34.],
                     &if style.rate == 0 {
                         "Refresh · Skin default".into()
                     } else {
@@ -529,12 +551,12 @@ impl Ui {
                 );
                 if !notes.is_empty() {
                     self.button(
-                        [a, dy + 598., width, 30.],
+                        [a, dy + 598. - 25. * compact, width, 30.],
                         &format!("{} notices    ·    {}", notes.len(), notes[0]),
                         Click("notes"),
                         false,
                     )
-                } else if it.name == "Temperature" {
+                } else if compact == 0. && it.name == "Temperature" {
                     self.label(
                         [a, dy + 599., width, 29.],
                         "CPU needs Core Temp   ·   GPU needs NVIDIA NVML",
@@ -542,7 +564,7 @@ impl Ui {
                         self.muted,
                         0,
                     )
-                } else if it.name == "Weather" {
+                } else if compact == 0. && it.name == "Weather" {
                     self.label(
                         [a, dy + 599., width, 29.],
                         "Open-Meteo · Enter sends coordinates for the forecast.",
@@ -550,7 +572,7 @@ impl Ui {
                         self.muted,
                         0,
                     )
-                } else {
+                } else if compact == 0. {
                     self.label(
                         [a, dy + 599., width, 29.],
                         "Drag to move   ·   Scroll over a widget to resize",
@@ -623,12 +645,18 @@ impl Ui {
                     self.hits.push((r, Inspect(i)));
                 }
                 if let Some((name, entries)) = s.presets.iter().nth(self.selected_layout) {
-                    self.label([px, 190., pw - 124., 39.], name, 17., self.fg, 4);
+                    self.label([px, 190., pw - 222., 39.], name, 17., self.fg, 4);
                     self.button(
-                        [px + pw - 116., 190., 116., 36.],
+                        [px + pw - 214., 190., 103., 36.],
+                        "Delete",
+                        Click("deletepreset"),
+                        false,
+                    );
+                    self.button(
+                        [px + pw - 103., 190., 103., 36.],
                         "Restore",
                         Preset(self.selected_layout),
-                        true,
+                        false,
                     );
                     let area = [px, 240., pw, 239. + dy];
                     self.fill(area, 0x151619ee, 7.);
@@ -735,30 +763,37 @@ impl Ui {
             self.hits.push(([x, 78., 254., 40.], Click("liquid")));
             self.slider(
                 [x, 124., w],
+                9,
+                "UI size",
+                (s.ui_size as f32 - 100.) / 50.,
+                &format!("{}%", s.ui_size),
+            );
+            self.slider(
+                [x, 160., w],
                 2,
                 "Edge radius",
                 s.corner_radius / MAX_RADIUS,
                 &format!("{:.0} px", s.corner_radius),
             );
             self.slider(
-                [x, 164., w],
+                [x, 196., w],
                 8,
                 "Outline",
                 s.outline as f32 / 100.,
                 &format!("{}%", s.outline),
             );
-            self.fill([x, 205., w, 1.], self.tile, 0.);
-            let mut bottom = 228.;
+            self.fill([x, 233., w, 1.], self.tile, 0.);
+            let mut bottom = 253.;
             if s.liquid {
                 self.label(
-                    [x, 218., w - 150., 32.],
+                    [x, 246., w - 150., 32.],
                     &format!("Glass engine  ·  {state:?}"),
                     13.,
                     self.muted,
                     0,
                 );
                 self.button(
-                    [x + w - 128., 218., 128., 32.],
+                    [x + w - 128., 246., 128., 32.],
                     "Reset glass",
                     Click("reset"),
                     false,
@@ -775,7 +810,7 @@ impl Ui {
                 .enumerate()
                 {
                     self.slider(
-                        [x, 266. + i as f32 * 43., w],
+                        [x, 286. + i as f32 * 40., w],
                         3 + i,
                         t,
                         v / 100.,
@@ -807,6 +842,34 @@ impl Ui {
                 12.,
                 self.muted,
                 0,
+            );
+        }
+        let dy = footer;
+        if self.page >= 2 && self.limit > 0. {
+            let top = 62.;
+            let bottom = vh - 38.;
+            let shift = self.scroll * 50.;
+            for Draw(r, _, _) in &mut self.ops[body_start..] {
+                r[1] -= shift;
+            }
+            if let Some(area) = &mut self.layout_area {
+                area[1] -= shift;
+            }
+            for (r, _) in &mut self.hits[body_hits..] {
+                let end = (r[1] + r[3] - shift).min(bottom);
+                r[1] = (r[1] - shift).max(top);
+                r[3] = (end - r[1]).max(0.);
+            }
+            self.ops.insert(
+                body_start,
+                Draw([x - 2., top, w + 4., bottom - top], 0, Ink::Clip),
+            );
+            self.ops.push(Draw([0., 0., 1., 1.], 0, Ink::EndClip));
+            let ratio = (bottom - top) / (bottom - top + self.limit * 50.);
+            self.fill(
+                [vw - 11., top + shift * ratio, 3., (bottom - top) * ratio],
+                self.line,
+                1.5,
             );
         }
         self.fill([x, dy + 635., w, 1.], self.tile, 0.);

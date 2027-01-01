@@ -1,4 +1,4 @@
-# rustyWidgets 0.1.9.1
+# rustyWidgets 0.1.9.2.1
 
 Native Windows x64 preview. It runs without a Rainmeter process. Keep your existing Rainmeter setup until you have checked your skins. See [Compatibility](docs/COMPATIBILITY.md) for missing features.
 
@@ -17,11 +17,15 @@ Double-click **rustyWidgets.exe**. No installer, external Lua runtime, administr
 3. Select a row to preview it. Click **+** or **Add to desktop**. The checkmark removes that instance from the desktop and keeps its files. Review notices under the settings panel before relying on imported content.
 4. Drag a widget to position it. Use the mouse wheel to scale it. The widget stays within the work area of the display under the pointer. Oversized skins scale down to fit. Right-click a widget to open its settings. Turn off click-through from **On desktop** when you need mouse input again. Widgets stay on the desktop below application windows. Older layer preferences are ignored when loading saved layouts. Lock prevents moving or wheel-resizing.
 5. Scale, opacity, lock, click-through and refresh settings apply directly. For advanced changes choose **Edit INI**, save in Notepad, then **Reload** or F5. This command opens the actual file, including for a linked Rainmeter skin. Back it up first.
-6. **Layouts** saves up to seven named arrangements. Select a name to preview the saved positions across your current monitors, then choose **Restore** to apply them. The preview is static. Unavailable skins and inactive script skins may be omitted. Saving the same name replaces that preset. JSON export includes local paths, preferences and weather coordinates, not skin files. Import uses local paths, clears the weather location, and backs up the previous settings if present.
+6. **Layouts** saves up to seven named arrangements. Select a name to preview the saved positions across your current monitors, then choose **Restore** to apply them. The preview is static. Unavailable skins and inactive script skins may be omitted. Saving the same name replaces that preset. Choose **Delete** and confirm to remove only the selected layout. Running widgets stay in place. JSON export includes local paths, preferences and weather coordinates, not skin files. Import uses local paths, clears the weather location, and backs up the previous settings if present.
 7. **Appearance** controls the glass look, theme and per-user Windows startup. Liquid Glass applies only to the manager. Older widget glass settings are ignored. The manager displays the real engine state. When capture fails, the foreground uses a solid color. The DXGI capture mode may exclude glass windows from screenshots or streaming.
 8. With a tray icon, closing the manager keeps desktop widgets running. Reopen from the icon or launch again. Choose **Exit** to stop. If Windows rejects the icon, close exits.
 
 The manager releases its preview and drawing surface when hidden or minimized. Launching with --tray defers manager graphics until first use. Skins opening at intervals of 250 ms or longer use Direct2D software rendering in layered windows. Faster skins and the manager use GPU composition. The choice is made when the widget opens.
+
+## Manager size
+
+Use **Appearance > UI size** or press **Ctrl + Plus** and **Ctrl + Minus** while the manager has focus. Both the main keyboard and the numeric keypad work. The setting is saved in 10% steps from 100% to 150%. The slider updates the manager while dragging. Dragging a window edge also redraws the contents immediately. Zoom leaves the window size and position unchanged. Scroll with the mouse wheel to reach settings in short windows. Very small windows limit the effective zoom to keep controls accessible. Desktop skins keep their own scale.
 
 ## Themes and skins
 

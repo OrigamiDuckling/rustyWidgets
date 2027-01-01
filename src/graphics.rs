@@ -396,6 +396,14 @@ impl Surface {
         y: f32,
         alpha: f32,
     ) -> Result<()> {
+        self.clipped(area, |surface| surface.paint(ops, scale, x, y, alpha))
+    }
+    pub fn clipped(
+        &mut self,
+        area: Rect,
+        draw: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        // Both the clip and its matching pop belong to the same UI-thread context.
         unsafe {
             self.ctx.SetTransform(&Matrix3x2 {
                 M11: 1.,
@@ -405,7 +413,7 @@ impl Surface {
             self.ctx
                 .PushAxisAlignedClip(&rect(area), D2D1_ANTIALIAS_MODE_ALIASED);
         }
-        let res = self.paint(ops, scale, x, y, alpha);
+        let res = draw(self);
         unsafe {
             self.ctx.PopAxisAlignedClip();
         }

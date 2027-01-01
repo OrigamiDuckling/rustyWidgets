@@ -34,12 +34,12 @@ fn main() {
         if !test && native::existing() {
             return Ok(());
         }
-        let mut app = app::App::new(
+        let app = app::App::new(
             dir.clone(),
             test,
             matches!(mode, "idle" | "active" | "multi" | "--tray"),
         )?;
-        app.run(
+        Box::new(app).run(
             mode,
             if test {
                 args.get(3)

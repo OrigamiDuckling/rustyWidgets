@@ -54,4 +54,12 @@ The software path reduced background memory for these two widgets. With the mana
 
 The manager probe with two illustro widgets on two displays exited normally. Its 6.1 s sample reported a 45.35 MiB working set. Windows denied desktop ordering and the engine remained in Starting with zero glass frames. This does not measure live glass performance or verify startup animation. The release test suite passed 24 app tests and 206 engine tests.
 
-- Executable size is 4,881,408 bytes. SHA-256 is `287e11d2c44d379bc26201760a79b2c84a37e87f4ceacaeaf3ca29de82ed85f7`.
+## 0.1.9.2
+
+The Windows x64 probe with the manager open on a two-monitor desktop and two active widgets exited normally. Its 6.1 s sample reported a 70.76 MiB working set and 0.086% total CPU. Desktop ordering was denied and no live glass frames were recorded. This short run is not a performance comparison. All 25 application tests and 206 engine tests passed.
+
+## 0.1.9.2.1
+
+The manager probe with two active widgets and two displays exited normally. Over six seconds it measured 70.72 MiB working set and 0.043% total CPU. Screen capture and desktop ordering were denied. No live glass frames were available. All 231 tests passed, including a Windows resize test with three intermediate sizes and a separate check of unchanged window bounds across all six zoom levels.
+
+- Executable size is 4,916,736 bytes. SHA-256 is `7b14c6749f12798661008ef8dd6f3cbbe5895fafac931a8de58a063acb3cdff3`.

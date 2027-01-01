@@ -21,6 +21,7 @@ pub struct Settings {
     pub saved: BTreeMap<PathBuf, Style>,
     pub liquid: bool,
     pub light: bool,
+    pub ui_size: u8,
     #[serde(default)]
     pub glass_revision: u8,
     pub corner_radius: f32,
@@ -39,6 +40,7 @@ impl Default for Settings {
             saved: BTreeMap::new(),
             liquid: true,
             light: false,
+            ui_size: 100,
             glass_revision: 2,
             corner_radius: crate::ui::WINDOW_RADIUS,
             outline: 18,
@@ -95,6 +97,7 @@ impl Settings {
         }
         s.corner_radius = s.corner_radius.round().clamp(0., crate::ui::MAX_RADIUS);
         s.outline = s.outline.min(100);
+        s.ui_size = s.ui_size.clamp(100, 150).div_ceil(10) * 10;
         s.wash = s.wash.clamp(0.1, 1.);
         for v in &mut s.glass {
             *v = v.clamp(0., 100.)

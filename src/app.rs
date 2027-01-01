@@ -223,8 +223,12 @@ impl App {
         Ok(app)
     }
     fn resume_manager(&mut self) -> Result<()> {
-        self.win
-            .fit(Graphics::ensure(&mut self.g)?, SIZE, 1., true)?;
+        self.win.fit(
+            Graphics::ensure(&mut self.g)?,
+            SIZE,
+            self.s.ui_size as f32 / 100.,
+            true,
+        )?;
         self.suspended = false;
         if self.ui.page == 2 {
             self.inspect(self.ui.selected_layout);
@@ -487,6 +491,16 @@ impl App {
         self.win.surf = None;
         self.select(self.sel)
     }
+    fn delete_layout(&mut self, name: &str) {
+        if self.s.presets.remove(name).is_some() {
+            if self.ui.preset.trim() == name {
+                self.ui.preset.clear();
+            }
+            self.inspect(self.ui.selected_layout);
+            self.ui.status = format!("Deleted layout: {name}");
+            self.changed();
+        }
+    }
     fn inspect(&mut self, n: usize) {
         self.ui.selected_layout = n.min(self.s.presets.len().saturating_sub(1));
         self.layout = Default::default();
@@ -593,6 +607,30 @@ impl App {
                                 MB_OK | MB_ICONINFORMATION,
                             );
                         }
+                    }
+                }
+                "deletepreset" => {
+                    let name = self
+                        .s
+                        .presets
+                        .keys()
+                        .nth(self.ui.selected_layout)
+                        .context("Select a layout")?
+                        .clone();
+                    let prompt = HSTRING::from(format!(
+                        "Delete layout “{name}”?\nYour desktop widgets will stay in place."
+                    ));
+                    // The owner window and both strings remain valid throughout the modal call.
+                    if unsafe {
+                        MessageBoxW(
+                            Some(h),
+                            &prompt,
+                            &HSTRING::from("rustyWidgets"),
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                        )
+                    } == IDYES
+                    {
+                        self.delete_layout(&name);
                     }
                 }
                 "savepreset" => {
@@ -725,6 +763,14 @@ impl App {
         let mut style = self.visible_style();
         match id {
             0 => style.zoom = 0.4 + v * 2.6,
+            9 => {
+                let percent = 100 + (v * 5.).round() as u8 * 10;
+                if self.s.ui_size != percent {
+                    self.s.ui_size = percent;
+                    self.changed();
+                }
+                return;
+            }
             8 => {
                 self.s.outline = (v * 100.).round() as u8;
                 self.look();
@@ -789,6 +835,10 @@ impl App {
                     self.edit(c)
                 }
             }
+            UI_ZOOM if manager && self.slide.is_none() => {
+                self.s.ui_size = (self.s.ui_size as isize + 10 * l.signum()).clamp(100, 150) as u8;
+                self.changed();
+            }
             WM_KEYDOWN if manager && w == 116 => self.refresh()?,
             WM_MOUSEWHEEL => {
                 let up = (w >> 16) as i16 > 0;
@@ -805,9 +855,7 @@ impl App {
                         self.update_style(st)
                     }
                 } else {
-                    if self.ui.page < 2 {
-                        self.ui.wheel((w >> 16) as i16 as f32);
-                    }
+                    self.ui.wheel((w >> 16) as i16 as f32);
                     self.ui.refresh = true
                 }
             }
@@ -840,8 +888,11 @@ impl App {
                 if manager && let Some((r, cmd)) = self.ui.hit(x, y) {
                     if let Slide(id) = cmd {
                         capture(h, true);
-                        self.slide = Some((r, id));
-                        self.slider(r, id, x)
+                        // Capture physical coordinates so the gesture stays stable as
+                        // the manager reflows under the pointer during live zoom.
+                        let track = r.map(|v| v * self.win.scale);
+                        self.slide = Some((track, id));
+                        self.slider(track, id, px)
                     } else {
                         self.command(cmd)?
                     }
@@ -873,7 +924,7 @@ impl App {
             }
             WM_MOUSEMOVE => {
                 if let Some((r, id)) = self.slide {
-                    self.slider(r, id, x)
+                    self.slider(r, id, px)
                 } else if let Some(d) = &mut self.drag {
                     let c = cursor();
                     let dx = c[0] - d.mouse[0];
@@ -1087,59 +1138,7 @@ impl App {
                 due(d.next)
             }
             if self.ui.refresh {
-                self.ui.refresh = false;
-                let last_scale = self.win.scale;
-                self.win
-                    .fit(Graphics::ensure(&mut self.g)?, SIZE, 1., true)?;
-                if self.win.scale != last_scale
-                    || self.win.radius(self.s.corner_radius) != self.win.last_radius
-                {
-                    self.win.effect(
-                        self.s.liquid,
-                        !self.s.light,
-                        self.win.radius(self.s.corner_radius),
-                        1.,
-                    );
-                }
-                self.ui.build(
-                    &self.win,
-                    &self.s,
-                    (&self.items, self.sel),
-                    &style,
-                    selected
-                        .map(|i| self.widgets[i].skin.notes.as_slice())
-                        .or_else(|| self.demo.as_ref().map(|d| d.skin.notes.as_slice()))
-                        .unwrap_or_default(),
-                );
-                let scale = self.win.scale;
-                let surf = self.win.surf.as_mut().context("Missing foreground")?;
-                surf.start();
-                let mut result = surf.paint(&self.ui.ops, scale, 0., 0., 1.);
-                let preview = selected
-                    .map(|i| &self.widgets[i].scene)
-                    .or_else(|| self.demo.as_ref().map(|d| &d.scene));
-                if let (Some(scene), Some([x, y, w, h])) = (preview, self.ui.preview) {
-                    let [a, b] = scene.size;
-                    let zoom = (w / a).min(h / b).min(style.zoom * 1.25);
-                    if result.is_ok() {
-                        result = surf.preview(
-                            [x * scale, y * scale, w * scale, h * scale],
-                            &scene.ops,
-                            scale * zoom,
-                            (x + (w - a * zoom) / 2.) * scale,
-                            (y + (h - b * zoom) / 2.) * scale,
-                            style.opacity,
-                        );
-                    }
-                }
-                if let Some(area) = self.ui.layout_area
-                    && result.is_ok()
-                {
-                    result = self.layout.paint(surf, area, scale);
-                }
-                surf.finish()?;
-                result?;
-                self.metrics[2] += 1;
+                self.paint_manager(selected, &style)?;
             }
             if motion {
                 wait = wait.min(14)
@@ -1147,7 +1146,73 @@ impl App {
         }
         Ok(wait)
     }
-    pub fn run(&mut self, mode: &str, duration: u64) -> Result<()> {
+    fn paint_manager(&mut self, selected: Option<usize>, style: &Style) -> Result<()> {
+        self.ui.refresh = false;
+        let last_scale = self.win.scale;
+        self.win.fit(
+            Graphics::ensure(&mut self.g)?,
+            SIZE,
+            self.s.ui_size as f32 / 100.,
+            true,
+        )?;
+        if self.win.scale != last_scale
+            || self.win.radius(self.s.corner_radius) != self.win.last_radius
+        {
+            self.win.effect(
+                self.s.liquid,
+                !self.s.light,
+                self.win.radius(self.s.corner_radius),
+                1.,
+            );
+        }
+        self.ui.build(
+            &self.win,
+            &self.s,
+            (&self.items, self.sel),
+            style,
+            selected
+                .map(|i| self.widgets[i].skin.notes.as_slice())
+                .or_else(|| self.demo.as_ref().map(|d| d.skin.notes.as_slice()))
+                .unwrap_or_default(),
+        );
+        let scale = self.win.scale;
+        let surf = self.win.surf.as_mut().context("Missing foreground")?;
+        surf.start();
+        let mut result = surf.paint(&self.ui.ops, scale, 0., 0., 1.);
+        let preview = selected
+            .map(|i| &self.widgets[i].scene)
+            .or_else(|| self.demo.as_ref().map(|d| &d.scene));
+        if let (Some(scene), Some([x, y, w, h])) = (preview, self.ui.preview) {
+            let [a, b] = scene.size;
+            let zoom = (w / a).min(h / b).min(style.zoom * 1.25);
+            if result.is_ok() {
+                result = surf.preview(
+                    [x * scale, y * scale, w * scale, h * scale],
+                    &scene.ops,
+                    scale * zoom,
+                    (x + (w - a * zoom) / 2.) * scale,
+                    (y + (h - b * zoom) / 2.) * scale,
+                    style.opacity,
+                );
+            }
+        }
+        if let Some(area) = self.ui.layout_area
+            && result.is_ok()
+        {
+            let clip = [
+                0.,
+                62. * scale,
+                surf.wh.0 as f32,
+                surf.wh.1 as f32 - 100. * scale,
+            ];
+            result = surf.clipped(clip, |surface| self.layout.paint(surface, area, scale));
+        }
+        surf.finish()?;
+        result?;
+        self.metrics[2] += 1;
+        Ok(())
+    }
+    pub fn run(mut self: Box<Self>, mode: &str, duration: u64) -> Result<()> {
         let test = duration != 0;
         if !self.suspended {
             self.show_manager()?;
@@ -1216,7 +1281,9 @@ impl App {
                     wait = wait.min(12);
                 }
             }
+            RESIZING_APP.set(Some(self));
             pump(if test { wait.min(200) } else { wait });
+            self = RESIZING_APP.take().expect("message pump owns the manager");
         }
         if test {
             let data = self.monitor.data.lock().unwrap();
@@ -1243,6 +1310,36 @@ impl App {
         }
         Ok(())
     }
+}
+// USER32 runs a nested message loop during an interactive border drag.
+// Park ownership here only while dispatching, without exposing a raw App pointer.
+thread_local! {
+    static RESIZING_APP: std::cell::RefCell<Option<Box<App>>> = const { std::cell::RefCell::new(None) };
+}
+pub fn resize_frame(hwnd: HWND) -> bool {
+    RESIZING_APP.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return false;
+        };
+        let Some(app) = guard.as_mut() else {
+            return false;
+        };
+        if app.win.h != hwnd || app.suspended {
+            return false;
+        }
+        let selected = if app.ui.page < 2 {
+            app.selected_widget()
+        } else {
+            None
+        };
+        let style = app.visible_style();
+        // Reuse cached scenes. No skin execution or application event processing here.
+        if let Err(e) = app.paint_manager(selected, &style) {
+            app.ui.status = e.to_string();
+            return false;
+        }
+        true
+    })
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -1327,6 +1424,12 @@ fn manager_workflow() -> Result<()> {
         let win = &mut app.win;
         let ui = &mut app.ui;
         ui.build(win, &app.s, (&app.items, app.sel), &Style::default(), &[]);
+        if page == 2 {
+            let rect = |cmd| ui.hits.iter().find(|(_, id)| *id == cmd).unwrap().0;
+            let delete = rect(Click("deletepreset"));
+            let restore = rect(Preset(0));
+            assert_eq!(delete[1..], restore[1..]);
+        }
         if page == 3 {
             for i in 0..crate::sites::SITES.len() {
                 let (r, _) = ui.hits.iter().find(|(_, cmd)| *cmd == Visit(i)).unwrap();
@@ -1404,6 +1507,106 @@ fn manager_workflow() -> Result<()> {
         Settings::load(&dir.join("settings.json"))?.corner_radius,
         14.
     );
+    app.ui.preset = "Second".into();
+    app.command(Click("savepreset"))?;
+    app.delete_layout("Work");
+    assert_eq!(app.s.presets.len(), 1);
+    app.delete_layout("Second");
+    assert!(app.s.presets.is_empty() && app.layout.pending.is_empty());
+    let original = app.visible_style().zoom;
+    app.event((app.win.h, UI_ZOOM, 0, 1))?;
+    assert_eq!(app.s.ui_size, 110);
+    app.slider([0., 0., 100., 20.], 9, 40.);
+    assert_eq!(app.s.ui_size, 120);
+    let manager_handle = app.win.h;
+    let bounds = || -> windows::core::Result<RECT> {
+        let mut r = RECT::default();
+        // Read our own manager's physical bounds, including the origin.
+        unsafe {
+            GetWindowRect(manager_handle, &mut r)?;
+        }
+        Ok(r)
+    };
+    let original_rect = bounds()?;
+    let mut previous = 0.;
+    for percent in [100, 110, 120, 130, 140, 150] {
+        app.win.fit(
+            Graphics::ensure(&mut app.g)?,
+            SIZE,
+            percent as f32 / 100.,
+            true,
+        )?;
+        assert_eq!(bounds()?, original_rect);
+        assert!(app.win.scale > previous);
+        previous = app.win.scale;
+    }
+    app.ui.page = 4;
+    app.s.liquid = true;
+    app.s.ui_size = 150;
+    app.ui.build(
+        &app.win,
+        &app.s,
+        (&app.items, app.sel),
+        &Style::default(),
+        &[],
+    );
+    assert!(app.ui.limit > 0.);
+    let surf = app.win.surf.as_mut().unwrap();
+    surf.start();
+    surf.paint(&app.ui.ops, app.win.scale, 0., 0., 1.)?;
+    surf.snapshot("target/zoomed.png")?;
+    app.ui.wheel(-1200.);
+    app.ui.scroll = app.ui.target;
+    app.ui.build(
+        &app.win,
+        &app.s,
+        (&app.items, app.sel),
+        &Style::default(),
+        &[],
+    );
+    assert!(
+        app.ui
+            .hits
+            .iter()
+            .any(|(r, c)| *c == Click("licenses") && r[3] > 30.)
+    );
+    app.ui.jump(0);
+    app.s.ui_size = 120;
+    app.s.liquid = false;
+    app.save()?;
+    let saved = Settings::load(&dir.join("settings.json"))?;
+    assert!(saved.presets.is_empty());
+    assert_eq!(saved.ui_size, 120);
+    for _ in 0..3 {
+        app.event((app.win.h, UI_ZOOM, 0, -1))?;
+    }
+    assert_eq!(app.s.ui_size, 100);
+    assert_eq!(app.visible_style().zoom, original);
+    let frames = app.metrics[2];
+    let hwnd = app.win.h;
+    RESIZING_APP.set(Some(Box::new(app)));
+    // Simulate the shell's sizing loop on this test's manager only.
+    unsafe {
+        SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None);
+        for width in [1110, 1150, 1190] {
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                width,
+                720,
+                SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+            RESIZING_APP.with_borrow(|slot| {
+                let app = slot.as_ref().unwrap();
+                assert_eq!(app.win.surf.as_ref().unwrap().wh.0, width as u32);
+            });
+        }
+        SendMessageW(hwnd, WM_EXITSIZEMOVE, None, None);
+    }
+    let mut app = *RESIZING_APP.take().unwrap();
+    assert!(app.metrics[2] >= frames + 3);
     // Exercise native client updates at two distinct aspect ratios.
     for (width, height) in [(1320, 720), (920, 940)] {
         unsafe {

@@ -60,3 +60,11 @@ At widget creation an update interval of at least 250 ms selects a software Dire
 Windows handles maximize and restore. The manager keeps its composition visual connected while resizing the swap chain. DWM cloaking delays the initial reveal during glass startup for up to 850 ms. The foreground palette and glass tint follow the saved light setting independently of desktop luminance.
 
 The layout preview uses current monitor bounds and saved placements. It prepares one skin per step, reusing active scenes when possible. The preview holds at most 100 scenes and releases them on page exit or manager suspension. Restoring a preset is a separate action.
+
+## Manager resizing in 0.1.9.2.1
+
+Manager zoom updates logical coordinates, hit testing and rendering without calling SetWindowPos. The slider tracks the initial physical pixel range during a drag. Short viewports use a compact library and scrolling for longer pages.
+
+During DispatchMessage the UI thread parks its boxed manager in a thread-local RefCell. Within the native sizing loop, WM_SIZE can then borrow the manager to reflow and present the foreground using cached scenes. Reentrant resize notifications fall back to the event queue. WM_EXITSIZEMOVE queues a final refresh. The Windows test verifies intermediate presentations before the sizing loop exits.
+
+The UI and Windows version strings use 0.1.9.2.1. The fixed Windows version fields support four components and retain 0.1.9.2.
