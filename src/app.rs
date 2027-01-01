@@ -122,6 +122,8 @@ pub struct App {
     win: Window,
     g: Option<Graphics>,
     suspended: bool,
+    opening: Option<Instant>,
+    layout: crate::layout::Preview,
     ui: Ui,
     items: Vec<Item>,
     sel: usize,
@@ -157,6 +159,9 @@ impl App {
         } else {
             Settings::default()
         };
+        if !background && s.liquid {
+            rf_glass::warm();
+        }
         s.retire_generated(&dir);
         let mut items = if testing {
             scan(Path::new(r"C:\Program Files\Rainmeter\Defaults\Skins"))
@@ -189,6 +194,8 @@ impl App {
             win,
             g: None,
             suspended,
+            opening: None,
+            layout: Default::default(),
             ui,
             items,
             sel,
@@ -219,6 +226,9 @@ impl App {
         self.win
             .fit(Graphics::ensure(&mut self.g)?, SIZE, 1., true)?;
         self.suspended = false;
+        if self.ui.page == 2 {
+            self.inspect(self.ui.selected_layout);
+        }
         if self.demo.is_none()
             && let Err(e) = self.select(self.sel)
         {
@@ -227,8 +237,30 @@ impl App {
         self.ui.refresh = true;
         Ok(())
     }
+    fn show_manager(&mut self) -> Result<()> {
+        if self.suspended {
+            if self.s.liquid {
+                rf_glass::warm();
+            }
+            self.resume_manager()?;
+            self.look();
+        }
+        if self.s.liquid && !self.win.visible() && self.win.cloak(true) {
+            self.opening = Some(Instant::now() + Duration::from_millis(850));
+        }
+        self.win.show(true, true);
+        self.ui.refresh = true;
+        Ok(())
+    }
+    fn reveal(&mut self) {
+        if self.opening.take().is_some() {
+            self.win.cloak(false);
+        }
+    }
     fn suspend_manager(&mut self) {
+        self.reveal();
         self.suspended = true;
+        self.layout = Default::default();
         self.win.effect(false, true, WINDOW_RADIUS, 1.);
         self.win.surf = None;
         self.demo = None;
@@ -253,7 +285,7 @@ impl App {
         self.win.outline = Some(self.s.outline);
         self.win.effect(
             self.s.liquid && !self.suspended,
-            true,
+            !self.s.light,
             self.win.radius(self.s.corner_radius),
             1.,
         );
@@ -455,6 +487,17 @@ impl App {
         self.win.surf = None;
         self.select(self.sel)
     }
+    fn inspect(&mut self, n: usize) {
+        self.ui.selected_layout = n.min(self.s.presets.len().saturating_sub(1));
+        self.layout = Default::default();
+        if let Some(surface) = &mut self.win.surf {
+            surface.discard_preview();
+        }
+        if let Some(entries) = self.s.presets.values().nth(self.ui.selected_layout) {
+            self.layout.start(entries);
+        }
+        self.ui.refresh = true;
+    }
     fn command(&mut self, cmd: Cmd) -> Result<()> {
         self.ui.refresh = true;
         if self.ui.field == "weather" {
@@ -466,7 +509,16 @@ impl App {
         let h = self.win.h;
         match cmd {
             Visit(index) => open_site(h, index)?,
+            Inspect(n) => self.inspect(n),
             Nav(n) => {
+                if n == 2 {
+                    self.inspect(self.ui.selected_layout);
+                } else if self.ui.page == 2 {
+                    self.layout = Default::default();
+                    if let Some(s) = &mut self.win.surf {
+                        s.discard_preview();
+                    }
+                }
                 self.ui.page = n;
                 self.ui.jump(0);
                 self.ui.search.clear();
@@ -476,7 +528,8 @@ impl App {
             Toggle(n) => self.toggle(n)?,
             Preset(n) => {
                 if let Some(v) = self.s.presets.values().nth(n) {
-                    self.restore(v.clone())?
+                    self.restore(v.clone())?;
+                    self.ui.status = "Layout restored".into();
                 }
             }
             Click(id) => match id {
@@ -549,7 +602,12 @@ impl App {
                         self.s.presets.len() < 7 || self.s.presets.contains_key(key),
                         "Seven slots · reuse a name to replace one"
                     );
-                    self.s.presets.insert(key.to_owned(), self.s.active.clone());
+                    self.s.presets.insert(
+                        key.to_owned(),
+                        self.widgets.iter().map(Widget::placement).collect(),
+                    );
+                    let index = self.s.presets.keys().position(|k| k == key).unwrap_or(0);
+                    self.inspect(index);
                     self.changed();
                 }
                 "save" => {
@@ -577,6 +635,9 @@ impl App {
                         self.read_only = false;
                         self.look();
                         self.select(0)?;
+                        if self.ui.page == 2 {
+                            self.inspect(0);
+                        }
                     }
                 }
                 "licenses" => {
@@ -585,6 +646,11 @@ impl App {
                     std::process::Command::new("notepad.exe").arg(p).spawn()?;
                 }
                 "boot" => self.ui.boot = startup(true)?,
+                "light" | "dark" => {
+                    self.s.light = id == "light";
+                    self.look();
+                    self.changed();
+                }
                 "liquid" | "reset" => {
                     if id != "reset" {
                         self.s.liquid = !self.s.liquid
@@ -691,30 +757,26 @@ impl App {
         if !manager && index.is_none() {
             return Ok(());
         }
-        let mut open = || {
-            self.win.show(true, true);
-            if self.s.liquid && !self.win.glass {
-                self.look()
-            }
-            self.ui.refresh = true;
-        };
         match msg {
             TRAY => match l as u32 {
-                WM_LBUTTONUP => open(),
+                WM_LBUTTONUP => self.show_manager()?,
                 WM_RBUTTONUP => match menu(h)? {
-                    1 => open(),
+                    1 => self.show_manager()?,
                     2 => self.quit = true,
                     _ => {}
                 },
                 _ => {}
             },
-            WM_APP => open(),
+            WM_APP => self.show_manager()?,
             WM_CLOSE if manager => self.command(Click("close"))?,
             WM_DROPFILES => {
                 let path = dropped(l);
                 self.import(&path)?
             }
             WM_DISPLAYCHANGE => {
+                if manager && self.ui.page == 2 {
+                    self.inspect(self.ui.selected_layout);
+                }
                 if let Some(i) = index {
                     self.widgets[i].skin.dirty = true;
                     self.widgets[i].next = Instant::now();
@@ -760,10 +822,7 @@ impl App {
                     self.ui.jump(n.saturating_sub(3));
                     self.ui.page = 0;
                     self.ui.search.clear();
-                    self.win.show(true, true);
-                    if self.s.liquid && !self.win.glass {
-                        self.look()
-                    }
+                    self.show_manager()?;
                 }
             }
             WM_LBUTTONDBLCLK
@@ -989,6 +1048,23 @@ impl App {
             if now >= t { self.save()? } else { due(t) }
         }
         if visible {
+            if self.ui.page == 2
+                && let Some(entry) = self.layout.pending.pop_front()
+            {
+                let active = self
+                    .widgets
+                    .iter()
+                    .find(|w| w.skin.item.path == entry.item.path && w.shown);
+                self.layout.add(
+                    entry,
+                    active.map(|w| (&w.scene, w.win.scale / w.style.zoom)),
+                    &data,
+                );
+                self.ui.refresh = true;
+                if !self.layout.pending.is_empty() {
+                    due(now + Duration::from_millis(13));
+                }
+            }
             let motion = self.ui.animate(self.s.collapsed, dt);
             let style = self.visible_style();
             if self.ui.page < 2
@@ -1020,7 +1096,7 @@ impl App {
                 {
                     self.win.effect(
                         self.s.liquid,
-                        true,
+                        !self.s.light,
                         self.win.radius(self.s.corner_radius),
                         1.,
                     );
@@ -1056,6 +1132,11 @@ impl App {
                         );
                     }
                 }
+                if let Some(area) = self.ui.layout_area
+                    && result.is_ok()
+                {
+                    result = self.layout.paint(surf, area, scale);
+                }
                 surf.finish()?;
                 result?;
                 self.metrics[2] += 1;
@@ -1068,7 +1149,9 @@ impl App {
     }
     pub fn run(&mut self, mode: &str, duration: u64) -> Result<()> {
         let test = duration != 0;
-        self.win.show(!self.suspended, true);
+        if !self.suspended {
+            self.show_manager()?;
+        }
         if test && mode != "idle" {
             for name in ["illustro / Clock / Clock", "illustro / System / System"] {
                 if let Some(n) = self.items.iter().position(|it| it.name == name) {
@@ -1090,7 +1173,6 @@ impl App {
         let start = Instant::now();
         let mut prev = start;
         let mut state = rf_glass::GlassState::Off;
-        let mut contrast = false;
         while !self.quit {
             while let Some(e) = next() {
                 if let Err(err) = self.event(e) {
@@ -1103,17 +1185,15 @@ impl App {
             prev = now;
             if self.win.visible() {
                 let new = rf_glass::state(self.win.id());
-                let bright = rf_glass::backdrop_luma(self.win.id()).is_some_and(|v| v > 0.52);
-                if new != state || bright != contrast {
+                if new != state {
                     state = new;
-                    contrast = bright;
                     self.ui.refresh = true
                 }
             }
             if test && start.elapsed().as_secs() >= duration {
                 break;
             }
-            let wait = match self.frame(now, dt) {
+            let mut wait = match self.frame(now, dt) {
                 Ok(ms) => ms,
                 Err(e) => {
                     if test {
@@ -1123,6 +1203,19 @@ impl App {
                     500
                 }
             };
+            if let Some(deadline) = self.opening {
+                let ready = state == rf_glass::GlassState::Running
+                    && rf_glass::present_seq(self.win.id()) > 0;
+                if ready
+                    || !self.s.liquid
+                    || matches!(state, rf_glass::GlassState::Failed(_))
+                    || Instant::now() >= deadline
+                {
+                    self.reveal();
+                } else {
+                    wait = wait.min(12);
+                }
+            }
             pump(if test { wait.min(200) } else { wait });
         }
         if test {
@@ -1186,6 +1279,24 @@ fn manager_workflow() -> Result<()> {
     app.slider([0., 0., 100., 20.], 0, 46.);
     app.ui.preset = "Work".into();
     app.command(Click("savepreset"))?;
+    app.command(Nav(2))?;
+    app.command(Inspect(0))?;
+    assert_eq!(app.widgets.len(), 1);
+    let p = app.layout.pending.pop_front().unwrap();
+    app.layout.add(
+        p,
+        Some((&app.widgets[0].scene, app.widgets[0].win.scale)),
+        &Data::default(),
+    );
+    app.command(Click("light"))?;
+    assert!(app.s.light && app.s.liquid);
+    app.command(Click("liquid"))?;
+    app.save()?;
+    let theme = Settings::load(&dir.join("settings.json"))?;
+    assert!(theme.light && !theme.liquid);
+    app.command(Click("dark"))?;
+    app.command(Click("liquid"))?;
+    assert!(!app.s.light && app.s.liquid && !app.widgets[0].win.glass);
     app.command(Toggle(sel))?;
     assert!(app.widgets.is_empty());
     app.command(Preset(0))?;
@@ -1198,13 +1309,19 @@ fn manager_workflow() -> Result<()> {
     app.command(Click("lock"))?;
     app.update_style(Style::default());
     for (page, name) in [
+        (2, "target/layout.png"),
         (0, "target/manager.png"),
         (4, "target/appearance.png"),
         (3, "target/sites.png"),
+        (4, "target/lightglass.png"),
+        (4, "target/light.png"),
         (4, "target/dark.png"),
     ] {
-        if name == "target/dark.png" {
-            app.command(Click("liquid"))?;
+        match name {
+            "target/lightglass.png" => app.command(Click("light"))?,
+            "target/light.png" => app.command(Click("liquid"))?,
+            "target/dark.png" => app.command(Click("dark"))?,
+            _ => {}
         }
         app.ui.page = page;
         let win = &mut app.win;
@@ -1245,6 +1362,9 @@ fn manager_workflow() -> Result<()> {
                 (y + (h - b * zoom) / 2.) * win.scale,
                 1.,
             )?;
+        }
+        if let Some(area) = ui.layout_area {
+            app.layout.paint(surf, area, win.scale)?;
         }
         surf.snapshot(name)?;
     }

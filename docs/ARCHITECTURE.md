@@ -54,3 +54,9 @@ The text implementation follows the behavior reviewed in Rainmeter's Common/Gfx/
 Only the manager attaches rf-glass. A selected active skin shares its existing scene with the preview. The UI thread caches private font collections by file list and modification time with weak references. Each skin caches up to 64 text measurements. Measure references resolve individually. Hidden manager surfaces and previews are released. With no visible windows or active widgets the graphics device is released as well.
 
 At widget creation an update interval of at least 250 ms selects a software Direct2D DC render target backed by a top-down premultiplied BGRA DIB. UpdateLayeredWindow publishes only changed frames. Faster widgets keep the composition path. Both consume the same drawing commands. With only layered widgets the manager can drop its D3D device when minimized or closed. A new refresh setting takes effect immediately, while changing rendering paths requires reopening the skin. Pixel coverage and hit testing may differ between these paths.
+
+## Manager changes in 0.1.9.1
+
+Windows handles maximize and restore. The manager keeps its composition visual connected while resizing the swap chain. DWM cloaking delays the initial reveal during glass startup for up to 850 ms. The foreground palette and glass tint follow the saved light setting independently of desktop luminance.
+
+The layout preview uses current monitor bounds and saved placements. It prepares one skin per step, reusing active scenes when possible. The preview holds at most 100 scenes and releases them on page exit or manager suspension. Restoring a preset is a separate action.

@@ -20,6 +20,7 @@ pub struct Settings {
     pub active: Vec<Placement>,
     pub saved: BTreeMap<PathBuf, Style>,
     pub liquid: bool,
+    pub light: bool,
     #[serde(default)]
     pub glass_revision: u8,
     pub corner_radius: f32,
@@ -37,6 +38,7 @@ impl Default for Settings {
             active: vec![],
             saved: BTreeMap::new(),
             liquid: true,
+            light: false,
             glass_revision: 2,
             corner_radius: crate::ui::WINDOW_RADIUS,
             outline: 18,

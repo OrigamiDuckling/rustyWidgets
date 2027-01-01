@@ -1,12 +1,12 @@
-# rustyWidgets 0.1.9
+# rustyWidgets 0.1.9.1
 
 Native Windows x64 preview. It runs without a Rainmeter process. Keep your existing Rainmeter setup until you have checked your skins. See [Compatibility](docs/COMPATIBILITY.md) for missing features.
 
-## Upgrading from 0.1.0 through 0.1.8.2
+## Upgrading from 0.1.0 through 0.1.9
 
 Choose **Exit** in the old manager or tray before opening the new executable. The app reads your previous library, layout and appearance settings. The skin INI now controls text, font, color and spacing.
 
-The manager opens centered at 1280 × 720 physical pixels, limited by the available work area. Resize from any edge or corner. Double-click the title bar or click the middle window button to maximize or restore. Under **Appearance > Edge radius**, choose 0 to 28 logical pixels. Appearance > Outline controls the brightness of a one-pixel edge based on the window color in both themes. The default is 18%. Set it to 0% to hide it. Maximized windows have square corners. Reset glass restores 8 px edge radius, 45% frost, 70% tint, 70% refraction, 62% saturation and 10% surface opacity. Imported skins keep their own shapes.
+The manager opens centered at 1280 × 720 physical pixels, limited by the available work area. Resize from any edge or corner. Double-click the title bar or click the middle window button to maximize or restore. Under **Appearance > Edge radius**, choose 0 to 28 logical pixels. Appearance > Outline controls the contrast of a two-pixel edge based on the window color in both themes. The default is 18%. Set it to 0% to hide it. Maximized windows have square corners. Reset glass restores 8 px edge radius, 45% frost, 70% tint, 70% refraction, 62% saturation and 10% surface opacity. Imported skins keep their own shapes.
 
 ## Run
 
@@ -17,13 +17,15 @@ Double-click **rustyWidgets.exe**. No installer, external Lua runtime, administr
 3. Select a row to preview it. Click **+** or **Add to desktop**. The checkmark removes that instance from the desktop and keeps its files. Review notices under the settings panel before relying on imported content.
 4. Drag a widget to position it. Use the mouse wheel to scale it. The widget stays within the work area of the display under the pointer. Oversized skins scale down to fit. Right-click a widget to open its settings. Turn off click-through from **On desktop** when you need mouse input again. Widgets stay on the desktop below application windows. Older layer preferences are ignored when loading saved layouts. Lock prevents moving or wheel-resizing.
 5. Scale, opacity, lock, click-through and refresh settings apply directly. For advanced changes choose **Edit INI**, save in Notepad, then **Reload** or F5. This command opens the actual file, including for a linked Rainmeter skin. Back it up first.
-6. **Layouts** saves up to seven named arrangements. Saving the same name replaces that preset. JSON export includes local paths, preferences and weather coordinates, not skin files. Import uses local paths, clears the weather location, and backs up the previous settings if present.
+6. **Layouts** saves up to seven named arrangements. Select a name to preview the saved positions across your current monitors, then choose **Restore** to apply them. The preview is static. Unavailable skins and inactive script skins may be omitted. Saving the same name replaces that preset. JSON export includes local paths, preferences and weather coordinates, not skin files. Import uses local paths, clears the weather location, and backs up the previous settings if present.
 7. **Appearance** controls the glass look, theme and per-user Windows startup. Liquid Glass applies only to the manager. Older widget glass settings are ignored. The manager displays the real engine state. When capture fails, the foreground uses a solid color. The DXGI capture mode may exclude glass windows from screenshots or streaming.
 8. With a tray icon, closing the manager keeps desktop widgets running. Reopen from the icon or launch again. Choose **Exit** to stop. If Windows rejects the icon, close exits.
 
 The manager releases its preview and drawing surface when hidden or minimized. Launching with --tray defers manager graphics until first use. Skins opening at intervals of 250 ms or longer use Direct2D software rendering in layered windows. Faster skins and the manager use GPU composition. The choice is made when the widget opens.
 
 ## Themes and skins
+
+Choose **Light** or **Dark** in **Appearance** independently of Liquid Glass. New profiles use Dark with Liquid Glass enabled. Desktop brightness never changes the theme. When possible, Windows keeps the manager hidden until the first glass frame arrives. The startup wait ends after 850 ms or on capture failure.
 
 Turn **Appearance > Liquid Glass** off for a solid manager with desktop capture disabled. Switching back to **Liquid Glass** restores the manager settings. **Edge radius** remains available in either mode and applies to the restored manager. The version appears at the bottom of Appearance.
 

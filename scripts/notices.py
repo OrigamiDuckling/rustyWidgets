@@ -3,7 +3,7 @@ from pathlib import Path
 import tomllib
 base=Path(__file__).resolve().parents[1]
 src=Path.home()/'.cargo/registry/src'
-parts=['rustyWidgets 0.1.9\nThird-party notices and licenses',
+parts=['rustyWidgets 0.1.9.1\nThird-party notices and licenses',
        'rf-glass | https://github.com/gelenmedya/rustyfiles\n'+(base/'crates/rf-glass/LICENSE').read_text(encoding="utf-8"),
        'Lua 5.4.8 | https://github.com/lua/lua\n'+(base/'vendor/lua/lua.h').read_text(encoding="utf-8").split('/******************************************************************************')[-1].split('****/')[0]]
 texts={}

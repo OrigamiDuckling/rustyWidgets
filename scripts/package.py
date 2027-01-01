@@ -61,6 +61,10 @@ Windows x64, two monitors, five samples per mode after a three-second startup in
 
 The software path reduced background memory for these two widgets. With the manager open the process used more memory. CPU samples increased from 0.000% and 0.052% for the previous two-widget and UI runs respectively. Timing granularity limits such short comparisons. Desktop ordering was denied and the UI reported zero glass frames. These tests do not establish faster rendering, lower memory for other skins, or parity with Rainmeter.
 
+## 0.1.9.1
+
+The manager probe with two illustro widgets on two displays exited normally. Its 6.1 s sample reported a 45.35 MiB working set. Windows denied desktop ordering and the engine remained in Starting with zero glass frames. This does not measure live glass performance or verify startup animation. The release test suite passed 24 app tests and 206 engine tests.
+
 - Executable size is {binary.stat().st_size:,} bytes. SHA-256 is `{sha}`.
 """
 (base/'docs'/'PERFORMANCE.md').write_text(report,encoding='utf-8')

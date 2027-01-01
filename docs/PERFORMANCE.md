@@ -50,4 +50,8 @@ Windows x64, two monitors, five samples per mode after a three-second startup in
 
 The software path reduced background memory for these two widgets. With the manager open the process used more memory. CPU samples increased from 0.000% and 0.052% for the previous two-widget and UI runs respectively. Timing granularity limits such short comparisons. Desktop ordering was denied and the UI reported zero glass frames. These tests do not establish faster rendering, lower memory for other skins, or parity with Rainmeter.
 
-- Executable size is 4,849,664 bytes. SHA-256 is `e2ac10c30f7465613128bbeda0c982d4118f0668b114d8c88e5e4b488cb0e7ab`.
+## 0.1.9.1
+
+The manager probe with two illustro widgets on two displays exited normally. Its 6.1 s sample reported a 45.35 MiB working set. Windows denied desktop ordering and the engine remained in Starting with zero glass frames. This does not measure live glass performance or verify startup animation. The release test suite passed 24 app tests and 206 engine tests.
+
+- Executable size is 4,881,408 bytes. SHA-256 is `287e11d2c44d379bc26201760a79b2c84a37e87f4ceacaeaf3ca29de82ed85f7`.

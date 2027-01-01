@@ -342,6 +342,32 @@ fn color(c: u32, alpha: f32) -> D2D1_COLOR_F {
     }
 }
 impl Surface {
+    pub fn resize(&mut self, wh: (u32, u32)) -> Result<()> {
+        let Output::Composition { chain, .. } = &self.output else {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        };
+        // Keep the visual attached across maximize/restore. DXGI requires releasing buffer references first.
+        unsafe {
+            let ctx: ID2D1DeviceContext = self.ctx.cast()?;
+            ctx.SetTarget(None);
+            chain.ResizeBuffers(0, wh.0, wh.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            let buffer: IDXGISurface = chain.GetBuffer(0)?;
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.,
+                dpiY: 96.,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let target = ctx.CreateBitmapFromDxgiSurface(&buffer, Some(&props))?;
+            ctx.SetTarget(&target);
+            self.wh = wh;
+        }
+        Ok(())
+    }
     pub fn discard_preview(&mut self) {
         self.images.clear();
         self.formats.clear();

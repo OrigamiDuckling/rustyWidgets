@@ -1,4 +1,4 @@
-rustyWidgets 0.1.9
+rustyWidgets 0.1.9.1
 Third-party notices and licenses
 
 rf-glass | https://github.com/gelenmedya/rustyfiles

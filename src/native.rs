@@ -401,6 +401,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             if self.glass {
+                rf_glass::set_opening(self.id(), false);
                 rf_glass::detach(self.id());
             }
             self.surf = None;
@@ -454,7 +455,7 @@ impl Window {
                 },
                 WS_POPUP
                     | if manager {
-                        WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_SYSMENU
+                        WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_SYSMENU
                     } else {
                         WINDOW_STYLE(0)
                     },
@@ -511,6 +512,21 @@ impl Window {
         self.surf.as_ref().map_or(crate::ui::SIZE, |s| {
             [s.wh.0 as f32 / self.scale, s.wh.1 as f32 / self.scale]
         })
+    }
+    pub fn cloak(&self, hide: bool) -> bool {
+        // The engine must ignore our own opening cloak while rendering its first frame.
+        if hide {
+            rf_glass::set_opening(self.id(), true);
+        }
+        let value = i32::from(hide);
+        // DWM copies this BOOL for the current process's manager HWND.
+        let ok = unsafe {
+            DwmSetWindowAttribute(self.h, DWMWA_CLOAK, (&value as *const i32).cast(), 4).is_ok()
+        };
+        if !hide || !ok {
+            rf_glass::set_opening(self.id(), false);
+        }
+        ok
     }
     pub fn maximized(&self) -> bool {
         // Query only this live window on its owning thread.
@@ -685,6 +701,13 @@ impl Window {
                 }
                 wh
             };
+            if manager
+                && let Some(s) = self.surf.as_mut()
+                && s.wh != wh
+                && s.resize(wh).is_ok()
+            {
+                return Ok(());
+            }
             if self.surf.as_ref().is_none_or(|s| s.wh != wh) {
                 self.surf = None;
                 self.surf = Some(g.surface(self.h, wh, self.layered)?);
@@ -758,11 +781,17 @@ impl Window {
     }
 }
 pub fn monitor_origins() -> Vec<[i32; 2]> {
+    monitor_rects()
+        .into_iter()
+        .map(|r| [r.left, r.top])
+        .collect()
+}
+pub fn monitor_rects() -> Vec<RECT> {
     unsafe extern "system" fn collect(_: HMONITOR, _: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
         // EnumDisplayMonitors invokes this on the calling thread before returning.
         unsafe {
-            let origins = &mut *(data.0 as *mut Vec<[i32; 2]>);
-            origins.push([(*r).left, (*r).top]);
+            let origins = &mut *(data.0 as *mut Vec<RECT>);
+            origins.push(*r);
         }
         BOOL(1)
     }
@@ -772,7 +801,7 @@ pub fn monitor_origins() -> Vec<[i32; 2]> {
             None,
             None,
             Some(collect),
-            LPARAM((&mut origins as *mut Vec<[i32; 2]>) as isize),
+            LPARAM((&mut origins as *mut Vec<RECT>) as isize),
         );
     }
     origins

@@ -607,7 +607,7 @@ float4 PSGlass(float4 pos : SV_Position) : SV_Target
         c = lerp(c, float3(1, 1, 1), alpha);
         c = lerp(c, float3(0, 0, 0), shade);
         // Raise the local glass colour without a white overlay or another capture.
-        float edgeLift = saturate(1.5 - Dd) * saturate(uEar.w);
+        float edgeLift = saturate(2.5 - Dd) * saturate(uEar.w);
         col = c + min(0.18, (1.0 - c) * 0.32) * edgeLift;
     }
 

@@ -17,6 +17,7 @@ pub enum Cmd {
     Field(&'static str),
     Slide(usize),
     Preset(usize),
+    Inspect(usize),
 }
 use Cmd::*;
 pub fn inside(r: Rect, x: f32, y: f32) -> bool {
@@ -30,6 +31,8 @@ pub struct Ui {
     pub field: &'static str,
     pub search: String,
     pub preset: String,
+    pub selected_layout: usize,
+    pub layout_area: Option<Rect>,
     pub coordinates: String,
     pub status: String,
     pub boot: bool,
@@ -57,6 +60,8 @@ impl Ui {
             field: "",
             search: String::new(),
             preset: String::new(),
+            selected_layout: 0,
+            layout_area: None,
             coordinates: s.weather.clone(),
             status: String::new(),
             boot: startup(false).unwrap_or(false),
@@ -209,14 +214,11 @@ impl Ui {
         self.ops.clear();
         self.hits.clear();
         self.preview = None;
+        self.layout_area = None;
         let id = win.id();
         let state = rf_glass::state(id);
         let live = s.liquid && state == rf_glass::GlassState::Running;
-        let dark = if live && s.wash < 0.33 {
-            rf_glass::backdrop_luma(id).is_none_or(|v| v < 0.52)
-        } else {
-            true
-        };
+        let dark = !s.light;
         [
             self.fg,
             self.muted,
@@ -236,15 +238,17 @@ impl Ui {
         let [vw, vh] = win.viewport();
         let dx = vw - SIZE[0];
         let dy = vh - SIZE[1];
+        let base: u32 = match (dark, live, s.liquid) {
+            (true, true, _) => 0x46474900,
+            (true, false, true) => 0x37383a00,
+            (true, false, false) => 0x1e1f2100,
+            (false, true, _) => 0xeff3f800,
+            (false, false, true) => 0xe7ebf000,
+            (false, false, false) => 0xf3f4f600,
+        };
         self.fill(
             [0., 0., vw, vh],
-            if live {
-                0x46474900 | (255. * s.wash) as u32
-            } else if s.liquid {
-                0x37383aff
-            } else {
-                0x1e1f21ff
-            },
+            base | if live { (255. * s.wash) as u32 } else { 255 },
             win.radius(s.corner_radius),
         );
         let side = self.width;
@@ -576,22 +580,91 @@ impl Ui {
                 Click("savepreset"),
                 true,
             );
-            for (i, (k, v)) in s.presets.iter().enumerate().take(7) {
-                self.button(
-                    [x, 189. + i as f32 * 48., w, 40.],
-                    &format!("Restore {k}    ·    {} widgets", v.len()),
-                    Preset(i),
-                    false,
-                )
+            let left = (w * 0.32).min(310.);
+            let px = x + left + 18.;
+            let pw = w - left - 18.;
+            if s.presets.is_empty() {
+                self.label(
+                    [x, 205., w, 30.],
+                    "Save a layout to preview it here.",
+                    14.,
+                    self.muted,
+                    0,
+                );
+            } else {
+                for (i, (k, v)) in s.presets.iter().enumerate().take(7) {
+                    let r = [x, 190. + i as f32 * 48., left, 42.];
+                    let selected = i == self.selected_layout;
+                    if selected || self.hover == Some(Inspect(i)) {
+                        self.fill(r, self.tile, CONTROL_RADIUS);
+                    }
+                    if selected {
+                        self.fill([x, r[1] + 10., 3., 22.], self.accent, 1.5);
+                    }
+                    self.icon(
+                        [x + 8., r[1], 32., 42.],
+                        "\u{e8a9}",
+                        if selected { self.accent } else { self.muted },
+                    );
+                    self.label(
+                        [x + 44., r[1], left - 88., 42.],
+                        k,
+                        14.,
+                        self.fg,
+                        if selected { 4 } else { 0 },
+                    );
+                    self.label(
+                        [x + left - 40., r[1], 26., 42.],
+                        &v.len().to_string(),
+                        13.,
+                        self.muted,
+                        2,
+                    );
+                    self.hits.push((r, Inspect(i)));
+                }
+                if let Some((name, entries)) = s.presets.iter().nth(self.selected_layout) {
+                    self.label([px, 190., pw - 124., 39.], name, 17., self.fg, 4);
+                    self.button(
+                        [px + pw - 116., 190., 116., 36.],
+                        "Restore",
+                        Preset(self.selected_layout),
+                        true,
+                    );
+                    let area = [px, 240., pw, 239. + dy];
+                    self.fill(area, 0x151619ee, 7.);
+                    self.layout_area = Some([px + 12., 252., pw - 24., 215. + dy]);
+                    let names = entries
+                        .iter()
+                        .map(|p| {
+                            p.item
+                                .path
+                                .file_stem()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("   ·   ");
+                    self.label(
+                        [px, 485. + dy, pw, 34.],
+                        if entries.is_empty() {
+                            "Empty desktop"
+                        } else {
+                            &names
+                        },
+                        13.,
+                        self.muted,
+                        0,
+                    );
+                }
             }
             self.button(
-                [x, 556., 190., 39.],
+                [x, 556. + dy, 190., 39.],
                 "Import settings",
                 Click("load"),
                 false,
             );
             self.button(
-                [x + 200., 556., 190., 39.],
+                [x + 200., 556. + dy, 190., 39.],
                 "Export settings",
                 Click("save"),
                 false,
@@ -637,6 +710,13 @@ impl Ui {
                 0,
             );
         } else {
+            self.button(
+                [x + w - 175., 79., 84., 34.],
+                "Light",
+                Click("light"),
+                s.light,
+            );
+            self.button([x + w - 88., 79., 88., 34.], "Dark", Click("dark"), dark);
             self.label([x, 79., 140., 36.], "Liquid Glass", 16., self.fg, 4);
             let pill = [x + 150., 85., 46., 24.];
             self.fill(pill, if s.liquid { self.accent } else { self.line }, 12.);
@@ -720,7 +800,7 @@ impl Ui {
                 Click("licenses"),
                 false,
             );
-            self.label([x,bottom+54.,w,28.],if s.liquid {"Liquid Glass uses local screen capture. Some screenshots may hide glass windows."}else{"Dark Mode uses a solid background. Desktop capture and glass effects are off."},13.,self.muted,0);
+            self.label([x,bottom+54.,w,28.],if s.liquid {"Liquid Glass uses local screen capture. Some screenshots may hide glass windows."}else{"Desktop capture is off. Both themes use a solid background with Liquid Glass disabled."},13.,self.muted,0);
             self.label(
                 [x, dy + 594., w, 28.],
                 concat!("rustyWidgets  ", env!("RW_VERSION")),
@@ -743,18 +823,15 @@ impl Ui {
         self.label([x, dy + 638., w, 30.], &status, 12., self.muted, 0);
         if s.outline > 0 {
             // Inset half a physical pixel so the full stroke stays inside the surface.
-            let stroke = 1. / win.scale;
+            let stroke = 2. / win.scale;
             let inset = stroke / 2.;
             // The shader brightens the live backdrop. Tint the solid surface's own share here.
-            let base: u32 = if live {
-                0x46474900
-            } else if s.liquid {
-                0x37383a00
-            } else {
-                0x1e1f2100
-            };
             let weight = if live { s.wash * s.wash } else { 1. };
-            let color = (base + 0x2e2e2e00) | (f32::from(s.outline) * 2.55 * weight).round() as u32;
+            let color = (if dark {
+                base + 0x2e2e2e00
+            } else {
+                base - 0x37363500
+            }) | (f32::from(s.outline) * 2.55 * weight).round() as u32;
             self.ops.push(Draw(
                 [inset, inset, vw - stroke, vh - stroke],
                 color,
