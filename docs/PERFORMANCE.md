@@ -62,4 +62,4 @@ The Windows x64 probe with the manager open on a two-monitor desktop and two act
 
 The manager probe with two active widgets and two displays exited normally. Over six seconds it measured 70.72 MiB working set and 0.043% total CPU. Screen capture and desktop ordering were denied. No live glass frames were available. All 231 tests passed, including a Windows resize test with three intermediate sizes and a separate check of unchanged window bounds across all six zoom levels.
 
-- Executable size is 4,916,736 bytes. SHA-256 is `7b14c6749f12798661008ef8dd6f3cbbe5895fafac931a8de58a063acb3cdff3`.
+- Executable size is 4,916,736 bytes. SHA-256 is `e767f2a046607761ccb732328850e6b12686b660d78619b380c6284588c42e83`.

@@ -1299,3 +1299,46 @@ fn a_dark_gradient_has_no_bands() {
         assert!(row.windows(2).all(|p| p[0].abs_diff(p[1]) <= 1), "the noise is stronger than one step (warp {warp})");
     }
 }
+
+#[test]
+fn rusty_widgets_unlit_rim_keeps_bending_without_white_edge() {
+    let (sw, sh) = (480u32, 360u32);
+    let rect = (60, 40, 360u32, 280u32);
+    let gray = picture(sw, sh, |_, _| [88, 88, 88]);
+    let stripes = symmetric_stripes(sw, sh);
+    let params = LookParams { frost: 45., tint: 70., refraction: 70., saturation: 62. };
+    let unlit = GlassEffects { unlit_rim: true, ..Default::default() };
+    let draw = |pic: &[u8], look: &Look| {
+        render_with_effects(pic, sw, sh, rect, 8., look, unlit, true).expect("Windows WARP rendering")
+    };
+    for dark in [true, false] {
+        let look = Look::regular(dark, &params);
+        let flat = draw(&gray, &look);
+        let center = px(&flat, rect.2, 180, 140);
+        {
+            let width = 2u32;
+            let effect = GlassEffects { outline: 0.18, ..unlit };
+            let lifted = render_with_effects(&gray, sw, sh, rect, 8., &look, effect, true).unwrap();
+            for y in 0..8 {
+                let delta = px(&lifted, rect.2, 180, y)[0] as i32 - px(&flat, rect.2, 180, y)[0] as i32;
+                if y < width {
+                    assert!((1..=12).contains(&delta), "lift {delta}, width {width}, row {y}");
+                } else {
+                    assert_eq!(delta, 0);
+                }
+            }
+        }
+        for (x,y) in [(180,0), (180,279), (0,140), (359,140)] {
+            let outer = px(&flat, rect.2, x, y);
+            for channel in 0..3 {
+                assert!(outer[channel] <= center[channel].saturating_add(2),
+                    "edge brighter than center {outer:?} vs {center:?}");
+            }
+        }
+        let no_bend = Look::regular(dark, &LookParams { refraction: 0., ..params });
+        let refracted = draw(&stripes, &look);
+        let straight = draw(&stripes, &no_bend);
+        let changed = refracted.iter().zip(&straight).filter(|(a,b)| a.abs_diff(**b)>3).count();
+        assert!(changed > 100, "refraction lost, changed channels {changed}");
+    }
+}

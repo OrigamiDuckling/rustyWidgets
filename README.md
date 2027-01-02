@@ -1,4 +1,4 @@
-# rustyWidgets 0.1.9.2.1
+# rustyWidgets 0.1.9.3
 
 Native Windows x64 preview. It runs without a Rainmeter process. Keep your existing Rainmeter setup until you have checked your skins. See [Compatibility](docs/COMPATIBILITY.md) for missing features.
 

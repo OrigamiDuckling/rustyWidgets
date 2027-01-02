@@ -883,6 +883,11 @@ impl Prepared {
 
     /// Puts per-edge rim intensity, clip rect, opacity, acrylic, and blur-bar underlay controls into the constant buffer of the glass pass.
     pub(super) fn set_effects(&mut self, effects: super::GlassEffects, _scale: f32) {
+        // rim_edge also controls bending and frost. Suppress only the lighting.
+        if effects.unlit_rim {
+            self.cb.c[1] = 0.0;
+            self.cb.c[3] = 0.0;
+        }
         self.cb.rim_edge = effects.rim_edges;
         self.cb.clip = effects.clip_rect.unwrap_or([-1.0; 4]);
         self.cb.ear[3] = effects.outline;

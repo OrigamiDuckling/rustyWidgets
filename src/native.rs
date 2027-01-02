@@ -664,11 +664,7 @@ impl Window {
                 rf_glass::GlassEffects {
                     opacity: alpha,
                     outline: self.outline.unwrap_or(0) as f32 / 100.,
-                    rim_edges: if self.outline.is_some() {
-                        [0.; 4]
-                    } else {
-                        [1.; 4]
-                    },
+                    unlit_rim: self.outline.is_some(),
                     ..Default::default()
                 },
             );

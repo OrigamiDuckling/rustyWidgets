@@ -230,6 +230,8 @@ impl GlassOptions {
 /// per-edge rim intensity (e.g. borderless full-width bar) and an optional progressive clip rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassEffects {
+    /// Hide rim lighting and shade while keeping refraction and edge frost.
+    pub unlit_rim: bool,
     /// rustyWidgets: brighten the outer pixel using its refracted colour.
     pub outline: f32,
     /// Per-edge rim/border intensity `[left, top, right, bottom]` in `0.0..=1.0` (default `[1.0; 4]`; `[0.0; 4]` = completely borderless).
@@ -251,7 +253,7 @@ pub struct GlassEffects {
 
 impl Default for GlassEffects {
     fn default() -> Self {
-        Self { outline: 0.0, rim_edges: [1.0; 4], clip_rect: None, opacity: 1.0, acrylic: 0.0, blur_under: 0.0, blur_under_dark: 0.0 }
+        Self { unlit_rim: false, outline: 0.0, rim_edges: [1.0; 4], clip_rect: None, opacity: 1.0, acrylic: 0.0, blur_under: 0.0, blur_under_dark: 0.0 }
     }
 }
 
@@ -268,7 +270,7 @@ impl GlassEffects {
             0.0
         };
         let outline = if self.outline.is_finite() { self.outline.clamp(0.0, 1.0) } else { 0.0 };
-        Self { outline, rim_edges, clip_rect, opacity, acrylic, blur_under, blur_under_dark }
+        Self { unlit_rim: self.unlit_rim, outline, rim_edges, clip_rect, opacity, acrylic, blur_under, blur_under_dark }
     }
 }
 
